@@ -1,6 +1,6 @@
 # Node bootloader: update DB32 nodes over the bus
 
-**Open.** Branch 1 done; branches 2–5 not started.
+**Open.** Branches 1–2 done; branches 3–5 not started.
 
 Today every node is flashed over UPDI (`upload_protocol = serialupdi` in
 `platformio.ini`); the application starts at address 0 and owns the chip, so
@@ -241,7 +241,25 @@ ATtiny branches in `src/node/board/avr128db32/vacuum/vacuum.h`,
 `scripts/node_console.py`. **Docs:** `system/firmware-build.md`,
 `system/nodes.md`, `README.md`.
 
-**Status:** not started.
+**Status:** merged. Unblocks branch 3.
+
+**Outcome:**
+
+* Archived at `archive/attiny-nodes-2026-11` (`dea25b5`).
+* `default_envs = none`: a native env whose pre-script
+  (`scripts/pio/no_env.py`) stops plain `pio run` and asks for `-e <env>`.
+  Added at the user's request; `AGENTS.md` says so.
+* Not in the file list: `src/node/board/attiny3224/vacuum/vacuum.h` (an
+  empty header, deleted with the folder), and the vacuum switch's
+  `INPUT_PULLUP` branch in `vacuum.cpp`, which only the 3226 took. The
+  unused `VAC_LED_*` macros went too. No DB32 build changed behaviour; the
+  probe reply's TXC wait in `probe_slot.h` stays, with a new comment.
+* `docs/homing.md` §6.2 and `docs/tool_probe.md` keep their ATtiny passages,
+  marked historical.
+* Out of scope: `system/firmware-build.md` (stamp `dd2cc69`) and
+  `system/nodes.md` (`4924837`) were edited only for the ATtinys. Both have
+  drifted far past their stamps, which were not moved; each needs a full
+  check against its diff.
 
 ### Branch 3: `feature/node-bootloader`
 
