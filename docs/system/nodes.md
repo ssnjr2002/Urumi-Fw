@@ -25,15 +25,13 @@ frames, stream bytes, slots and the status payload, is in [bus](bus.md).
 
 | Board | Chip | Clock | Bus USART | Direction | LED | Console |
 | --- | --- | --- | --- | --- | --- | --- |
-| ATtiny3224 stepper | ATtiny3224 | 20 MHz internal | `USART1` | DE on PA3, software | PA5 | none |
-| ATtiny3226 vacuum | ATtiny3226 | 16 MHz internal | `USART1` | DE on PA4, software | RGB: PA5 address, PA6 and PA7 activity | `Serial` (PB2/PB3) |
 | DB32 stepper | AVR128DB32 | 24 MHz crystal | `USART2` | XDIR on PF3 | RGB on PF2/PF4/PF5 | `Serial1` (PC0/PC1) |
 | DB32 vacuum | AVR128DB32 | 24 MHz crystal | `USART2` | XDIR on PF3 | one LED on PA3 | `Serial1` |
 | DB32 knife | AVR128DB32 | 16 MHz crystal | `USART2` | XDIR on PF3 | RGB | `Serial1` |
 
 Direction is how the transceiver's driver enable (DE) is switched. With
-`RS485_USE_XDIR` the DB32's USART drives it in hardware; without, and always
-on the ATtinys, the firmware raises DE before a reply and drops it after.
+`RS485_USE_XDIR` the USART drives it in hardware; without it, the firmware
+raises DE before a reply and drops it after.
 
 ### Board files
 
@@ -49,13 +47,13 @@ env chose. Nothing selects a board at run time.
 
 ### Each type's pins
 
-* **Stepper:** step, dir and enable (DB32: PD4, PD5, PD6), the step-pulse
+* **Stepper:** step, dir and enable (PD4, PD5, PD6), the step-pulse
   timer TCB0, and the driver chip's pins. PD1 is the limit switch
   (`HAS_LIMIT_SWITCH`) or the Hall sensor (`HAS_HALL_INDEX`); an axis has one
   or the other, and a build with both fails. PD2 is the thermistor, or the
   laser's gate on the laser build (`NODE_HAS_LASER`).
 * **Vacuum:** six servos, the pump's solid-state relay (SSR) and the probe
-  switch (PA3 on the 3226, PA2 on the DB32).
+  switch (PA2).
 * **Knife:** the oscillator's enable (PD1) and the blower's PWM (PD2).
 
 ## 2. I/O
@@ -78,8 +76,7 @@ A debug build (`NODE_DEBUG_CONSOLE`) listens on the console's serial port at
 115 200 baud. A line of hex bytes, `[id] [cmd] [len] [payload…]`, goes in;
 the console adds the CRC and runs it as if it came off the bus. It prints
 `OK` and the reply without its CRC, `NAK unhandled`, or `ERR …`.
-`scripts/node_console.py` is the PC side. The ATtiny3224 board names no console
-port (`HAL_DEBUG_SERIAL`), so a console build for it fails.
+`scripts/node_console.py` is the PC side.
 
 ### Node to hardware
 
@@ -457,9 +454,8 @@ boot at 0°, and release closes them all.
 ### The probe switch
 
 `CMD_SWITCH_GET` reads the switch: 1 open, 0 closed. It is normally closed,
-to ground. On the 3226 the chip's pull-up holds the pin high when the switch
-opens, so a cut wire reads open. The DB32 sets the pin as a plain input, with
-no pull-up from the chip; how a cut wire reads there is not known.
+to ground. The pin is a plain input, with no pull-up from the chip; how a cut
+wire reads is not known.
 
 A probe build (`NODE_HAS_PROBE_REPLY`) also takes `CMD_ENGAGE`, which binds a
 slot to poll, not to step. A stream byte with this slot's step bit set asks
@@ -476,9 +472,8 @@ not a meaning, so each type has its own handler.
 
 ### LEDs
 
-On the 3226 board, red is lit while the pump runs and green while every servo
-is at 0°. The DB32 board has one LED, owned by the address blink, so the type
-lights neither.
+The vacuum board has one LED, owned by the address blink; the type lights
+none.
 
 ## 11. Knife
 

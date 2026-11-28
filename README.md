@@ -66,8 +66,6 @@ Words used across this repo:
 
   | Board | Chip | Runs |
   | --- | --- | --- |
-  | ATtiny3224 stepper | ATtiny3224 | a stepper axis |
-  | ATtiny3226 vacuum | ATtiny3226 | the vacuum pump, servos and probe switch |
   | DB32 stepper | AVR128DB32 | a stepper axis |
   | DB32 vacuum | AVR128DB32 | the vacuum pump, servos and probe switch |
   | DB32 knife | AVR128DB32 | the oscillating knife and its blower |

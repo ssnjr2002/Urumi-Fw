@@ -13,7 +13,7 @@ file or memory.
 ## Environment
 
 * **PlatformIO:** `~/.platformio/penv/Scripts/pio.exe` on Windows. Name the
-  env: plain `pio run` builds only the default.
+  env: plain `pio run` builds the default env `none`, which only asks for one.
 * **Host:** Node 22.12+ and pnpm, run in `web/`. `pio run -e pico -t
   uploadfs` also needs them: it encodes `config/controller.jsonc` with the
   host's encoder.

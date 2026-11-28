@@ -220,6 +220,8 @@ floor). Replying from there rather than from `loop()` is the whole latency
 argument: `loop()` runs the SSR burst-fire machine, a variable-duration task
 sitting directly in the reply path.
 
+> Historical: the ATtiny nodes were removed (tag `archive/attiny-nodes-2026-11`); every node is now an AVR128DB32.
+
 The ATtiny3226 has **no hardware XDIR** — DE is a plain software-toggled GPIO. No
 ownership fight with the USART, and all the turnaround jitter is in firmware
 where it can be controlled. Check reentrancy against the SSR machine.
@@ -911,6 +913,8 @@ at all.
 **Measurements 1 and 2 are per-board, and there are now two vacuum boards.** The
 switch this document polls lives on whichever one is powered, and they are not
 interchangeable for timing purposes:
+
+> Historical: the ATtiny nodes were removed (tag `archive/attiny-nodes-2026-11`); every node is now an AVR128DB32.
 
 | | ATtiny3226 (on the bus today) | AVR128DB32 (in development) |
 |---|---|---|

@@ -29,39 +29,21 @@ There are three build targets, each a stack of the same four layers:
 
 | Target | Silicon | Arduino core | SDK and libraries | Our source |
 |---|---|---|---|---|
-| Nodes | ATtiny3224, ATtiny3226, AVR128DB32 | megaTinyCore, DxCore | TMCStepper, SPI, Servo | `src/node/` |
+| Nodes | AVR128DB32 | DxCore | TMCStepper, SPI, Servo | `src/node/` |
 | Controller | RP2350 (Pico 2) | arduino-pico | Pico SDK, ArduinoJson, LittleFS | `src/rp2350/`, `lib/planner/` |
 | Tests | the host PC | none | doctest, ArduinoJson | `test/`, `lib/planner/`, parts of `src/rp2350/` |
 
 The sections below take the stack from the bottom: the silicon, the Arduino
 cores, the SDK and libraries, our source, and last PlatformIO, which ties
-them together and uploads the result. First, a short history, because the
-build file still carries it.
+them together and uploads the result. First, a short history.
 
 ## History
 
-The history shows in `platformio.ini`, so two of its terms come first. An
-**env** is one build: one firmware for one board, such as `node1`. A
-**template** is a section of shared settings that envs borrow, one per chip,
-such as `attiny_base`. Both are PlatformIO's; the
-[PlatformIO](#platformio) section covers how they work.
-
-The controller has always been an RP2350. The nodes have not always been the
-same chip.
-
-* **Stepper nodes** started on the ATtiny3224 (`node1`–`node4`, May 2026).
-  A few weeks later the first stepper ran on the AVR128DB32 (`db_node1`,
-  June), and every stepper since has been a DB32.
-* **The vacuum node** started on the ATtiny3226 (`vac_node7`, July), the
-  3224's larger sibling, because six servos and a pump need more pins than
-  the 3224 has. Its second board is a DB32 (`vac_db_node7`, September).
-* **The knife node** started on the DB32 (`knife_node8`, July) and has never
-  been anything else.
-
-So the nodes are converging on the DB32, but the older envs are still in the
-file. That is why there are three MCU templates, two stepper env families,
-and two vacuum envs with the same node ID. The two vacuum boards share ID 7
-and can't both be on the bus at once; only one is powered at a time.
+The controller has always been an RP2350. The first stepper nodes (May
+2026) and the first vacuum board (July) were ATtiny3224 and ATtiny3226
+boards; every node since June has been an AVR128DB32, and the DB32 boards
+replaced the ATtinys. The ATtiny firmware was removed from the tree and is
+kept at the tag `archive/attiny-nodes-2026-11`.
 
 ## Silicon and boards
 
@@ -71,13 +53,10 @@ find out by itself.
 
 ### The node chips
 
-All three node chips are AVRs from Microchip's newer families, with the same
-style of peripherals, so one source tree builds for all of them.
+Every node is an AVR128DB32, an AVR from Microchip's newer families.
 
 | Chip | Package | Used by | Bus USART | Console USART |
 |---|---|---|---|---|
-| ATtiny3224 | 14 pins | early steppers | `USART1` | none |
-| ATtiny3226 | 20 pins | the first vacuum board | `USART1` | `USART0` (`Serial`) |
 | AVR128DB32 | 32 pins | steppers, knife, vacuum | `USART2` | `USART1` (`Serial1`) |
 
 The bus USART carries RS485 to the controller. The console USART is a second
@@ -94,15 +73,9 @@ The chip can't check this. If the number is wrong, the firmware still builds,
 flashes and runs, and every serial line is off by the ratio: a 16 MHz board
 built as 24 MHz sends 921 600 baud as 614 400, and the bus silently garbles.
 
-Where the clock comes from depends on the board:
-
-* The ATtinys run from an internal oscillator, 16 or 20 MHz, chosen by a fuse
-  (`OSCCFG`). Their PlatformIO templates, `attiny_base` and
-  `attiny3226_base`, assume 20 MHz; the 3226 vacuum board runs at 16, so its
-  envs override it.
-* The DB32 boards run from a crystal (`board_hardware.oscillator = crystal`).
-  Their PlatformIO template, `avr128db_base`, assumes 24 MHz; the knife
-  board has a 16 MHz crystal, so its envs override it.
+The boards run from a crystal (`board_hardware.oscillator = crystal`). Their
+PlatformIO template, `avr128db_base`, assumes 24 MHz; the knife board has a
+16 MHz crystal, so its envs override it.
 
 When bringing up a new board, check its real clock before trusting the bus.
 The `hello_serial` scratch envs exist for this: they print a banner at
@@ -116,8 +89,8 @@ describe the hardware; they don't choose it.
 
 * `RS485_USE_XDIR`: the board routes the USART's XDIR pin to the RS485
   transceiver, so the USART switches the bus direction in hardware. Without
-  it the firmware toggles the direction pin in software. Every DB32 board
-  routes it; the ATtiny boards don't.
+  it the firmware toggles the direction pin in software. Every board routes
+  it.
 * `BOARD_DB32_VACUUM`: the DB32 vacuum board has one debug LED where the
   other DB32 boards have an RGB LED.
 * `DRV_MICROSTEPPING`: on some DRV8825 boards the microstep pins are
@@ -154,7 +127,6 @@ Each chip family has its own Arduino core: the framework that supplies
 
 | Chip | Arduino core | PlatformIO platform |
 |---|---|---|
-| ATtiny3224, ATtiny3226 | megaTinyCore | `atmelmegaavr` |
 | AVR128DB32 | DxCore | `atmelmegaavr` |
 | RP2350 | arduino-pico (Earle Philhower) | maxgerhardt's `platform-raspberrypi` |
 
@@ -263,14 +235,17 @@ the interrupts.
 env: something PlatformIO builds. Any other section is just a named group of
 settings that envs can borrow from.
 
+The default env, `none`, builds nothing: its pre-script
+(`scripts/pio/no_env.py`) stops the build and asks for an env, so plain
+`pio run` fails and every build names its env with `-e`.
+
 ### Templates and types
 
 The file has two kinds of non-env section for the nodes:
 
-* **MCU templates**, one per chip: `attiny_base`, `attiny3226_base`,
-  `avr128db_base`. Each sets the platform, board, clock and upload protocol,
-  and adds `node_core` (the sources every node compiles) and the chip's
-  board include path.
+* **MCU template**, one per chip: `avr128db_base`. It sets the platform,
+  board, clock and upload protocol, and adds `node_core` (the sources every
+  node compiles) and the chip's board include path.
 * **Node types**: `type_stepper`, `type_vacuum`, `type_knife`. Each adds its
   `types/` directory and its `NODE_TYPE` flag. The vacuum and knife types
   also add the generic receive interrupt, `rs485/isr_generic.cpp`; the
@@ -358,8 +333,8 @@ A scratch env compiles one file from `src/scratch/` and nothing else: no
 node core, no bus. Each borrows a template only for its chip, clock and
 upload settings.
 
-* `hello_serial1` (DB32) and `hello_serial0_tiny` (ATtiny3226) print a banner
-  on the console USART, to check a board's clock.
+* `hello_serial1` prints a banner on the console USART, to check a board's
+  clock.
 * `hall_capture` streams hall sensor samples from the A axis's node, for
   working out its index offline.
 
@@ -375,8 +350,7 @@ pio run -e <env> -t upload
 ```
 
 The env decides how: `upload_protocol` (`serialupdi` for the nodes,
-`picotool` for the controller), `upload_port`, and for the ATtinys
-`board_upload.speed`. Some envs set `upload_port` to a COM port on the
+`picotool` for the controller) and `upload_port`. Some envs set `upload_port` to a COM port on the
 machine they were written on; on another machine, override it with
 `--upload-port` or edit the env.
 

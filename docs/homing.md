@@ -1015,6 +1015,8 @@ than an oversight.
 
 ### 6.2 ATtiny3224 has no limit pin
 
+> Historical: the ATtiny nodes were removed (tag `archive/attiny-nodes-2026-11`); every node is now an AVR128DB32.
+
 `HAL_LIMIT_SWITCH_PIN` is defined on `avr128db32` only (PD1, active-low against
 the internal pull-up, so a severed wire reads as asserted). Which board carries
 each of X / Y / Z0 / Z1 needs confirming; if any is an ATtiny3224, that board
