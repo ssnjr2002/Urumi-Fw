@@ -5,10 +5,8 @@ Pairs with any -DNODE_DEBUG_CONSOLE firmware build. It sends command frames
 straight to the node over a plain serial link, bypassing the Pico and the RS485
 bus entirely — for bench-testing node logic.
 
-Which USART is the console depends on the board, because it is whichever one
-RS485 is NOT using (see each board.h's HAL_DEBUG_SERIAL):
-    ATtiny3224 / 3226   RS485 on USART1  ->  console USART0, PB2 TX / PB3 RX
-    AVR128DB32          RS485 on USART2  ->  console USART1, PC0 TX / PC1 RX
+The console is the USART RS485 doesn't use (HAL_DEBUG_SERIAL in board.h): on
+the AVR128DB32, RS485 is on USART2 and the console on USART1, PC0 TX / PC1 RX.
 This is a SEPARATE physical connection from the UPDI programming link; flashing
 over UPDI does not mean the console is reachable on that same COM port.
 

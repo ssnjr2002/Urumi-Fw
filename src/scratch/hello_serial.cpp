@@ -2,10 +2,9 @@
 // node firmware. Proves whether a board's USB-serial adapter reaches a given
 // USART in BOTH directions, before trusting the real debug console.
 //
-// The USART is selected at build time via -DHELLO_SERIAL=<instance>:
-//   AVR128DB32 (RS485 on USART2): -DHELLO_SERIAL=Serial1  -> USART1, PC0/PC1
-//   ATtiny3226 (RS485 on USART1): -DHELLO_SERIAL=Serial   -> USART0, PB2/PB3
-// Defaults to Serial if unset. See the hello_serial* envs in platformio.ini.
+// The USART is selected at build time via -DHELLO_SERIAL=<instance>; the
+// AVR128DB32 console is -DHELLO_SERIAL=Serial1 (USART1, PC0/PC1). Defaults to
+// Serial if unset. See the hello_serial1 env in platformio.ini.
 //
 // TX test: prints a rolling counter once a second (node -> PC).
 // RX test: echoes typed chars back UPPERCASE as "echo: X" (PC -> node).

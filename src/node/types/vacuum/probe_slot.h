@@ -69,11 +69,8 @@ static inline void probe_stream_byte(uint8_t b) {
     HAL_USART_INST.TXDATAL = reply;
 
     // Hold the ISR until the byte has physically left, ~13 bit times (14 us at
-    // 921600). On the ATtiny board this is mandatory: DE is a software GPIO and
-    // releasing it early truncates the byte on the wire. On the AVR128DB32 the
-    // USART drives DE itself through XDIR and the wait is not needed for
-    // correctness — it is kept so both boards spend the same time in the ISR,
-    // because §8.1 measures them against each other.
+    // 921600). XDIR drives DE in hardware, so this is not needed for the byte to
+    // leave intact; it keeps the ISR's duration fixed.
     while (!(HAL_USART_INST.STATUS & USART_TXCIF_bm));
     HAL_USART_INST.STATUS = USART_TXCIF_bm;
     HAL_RS485_TX_END();
