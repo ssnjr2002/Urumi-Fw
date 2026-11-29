@@ -36,9 +36,9 @@ Numbers marked ~ are estimates; branch 1 measures them.
 | record | the last application page: length, folded CRC-32, magic |
 | folded CRC | `CRC32(identity ‖ start address ‖ image)` |
 | bootloader mode | the node is in its bootloader, answering the bus |
-| board facts | how a board is wired (driver, limit or Hall, polarity, laser, crystal): build flags of its `nodeN` env |
+| board facts | how a board is wired (driver, limit or Hall, polarity, laser, crystal) and whether its console is on: build flags of its `nodeN` env |
 | `nodeN` | the env of one physical board: its type, board facts and `custom_node_id` |
-| Upload Bootloader | `nodeN`'s custom target: fuses, bootloader and identity over UPDI; **Upload Bootloader Debug** writes the console build |
+| Upload Bootloader | `nodeN`'s custom target: fuses, bootloader and identity over UPDI; the console build when `nodeN` has the console on |
 | `all_nodes` | the env whose **Upload** flashes every node over the bus |
 
 ## Decisions
@@ -158,7 +158,7 @@ A write is bound by the node's flash, ~4 s per 128 KB; a read by the bus,
 The application's console (`src/node/debug_console.cpp`) is a second front end
 to the bus's handlers: it parses an ASCII hex line, adds the CRC, calls the
 same `routeCommand()` and prints the reply. The bootloader does the same: one
-command handler, the bus as its front end, and in the `_dbg` build the console
+command handler, the bus as its front end, and with the console on the console
 as a second. On the bench `scripts/node_console.py` then plays the controller:
 it sends `RUN`, and reads and flashes a node with no Pico.
 
@@ -173,7 +173,7 @@ it sends `RUN`, and reads and flashes a node with no Pico.
 ```text
 src/node/          the application, unchanged
 src/node_boot/     the bootloader: boot decision, command handler, bus,
-                   console (_dbg), flash and CRC
+                   console, flash and CRC
 include/           what both share: command numbers, frame, CRC-8,
                    identity address
 ```
@@ -193,23 +193,25 @@ The bootloader can't include `board/avr128db32/board.h` (it pulls in
 [app_vacuum]       ;   vacuum, knife); replaces today's type_* mixins
 [app_knife]
 [env:nodeN]        ; extends app_<type>: custom_node_id, board facts, f_cpu
-[env:nodeN_dbg]    ; extends env:nodeN: + debug_console.cpp, NODE_DEBUG_CONSOLE
 [env:all_nodes]    ; AVR env, upload_protocol = custom: flashes every node
 ```
 
 * **`nodeN` inherits its sources** from `app_<type>` and adds only board
   facts to `build_flags`. `extends` replaces a key, so each layer pastes its
   parent's value with `${…}`.
-* **`nodeN_dbg` extends `nodeN`,** so a debug build can't drift from its
-  release build.
+* **The console is a board fact:** `-DNODE_DEBUG_CONSOLE` in `nodeN`'s
+  flags, on or off, with no separate debug env. `node_app` always compiles
+  `debug_console.cpp`, which is empty without the flag. On, the node also
+  takes commands from the USB-serial USART; the bus is unchanged. It can't be
+  on with `NODE_HAS_SILENCE_TIMEOUT`.
 * **`node_boot` and `node_boot_dbg`** hold the bootloader's settings and
   toolchain in one place, and give the editor its include paths. Their
   **Build** checks the bootloader and its size, with no identity
   (`BOOT_NODE_ID` defaults to `0xFF`). Their **Upload** refuses and points to
   `nodeN`.
 * **Upload Bootloader** (`scripts/pio/upload_bootloader.py`, a post script of
-  `node_app`) registers `upload_bootloader` and `upload_bootloader_dbg`. Each
-  runs `pio run -e node_boot[_dbg]` with
+  `node_app`) registers `upload_bootloader`. It runs `pio run -e node_boot`,
+  or `node_boot_dbg` when `nodeN` has the console on, with
   `PLATFORMIO_BUILD_FLAGS=-DBOOT_NODE_ID=<custom_node_id>` and
   `PLATFORMIO_BUILD_DIR` in `nodeN`'s own folder, set only for that child
   process, then avrdude over UPDI: chip erase, `BOOTSIZE`, the bootloader. One
@@ -326,15 +328,16 @@ ATtiny branches in `src/node/board/avr128db32/vacuum/vacuum.h`,
 **Type:** refactor. **Depends on:** branch 2.
 
 **Purpose:** the application side of [Envs](#envs), without the bootloader:
-`node_app`, `app_stepper`, `app_vacuum`, `app_knife`, `nodeN` and
-`nodeN_dbg`, renamed from `db_nodeN`, `vac_db_node7` and `knife_node8`.
+`node_app`, `app_stepper`, `app_vacuum`, `app_knife` and `nodeN`, renamed
+from `db_nodeN`, `vac_db_node7` and `knife_node8`. The console becomes a
+board fact.
 `NODE_ID` still comes from the build, set from `custom_node_id`, and the
 application stays at address 0.
 
-Each `_dbg` env is rebuilt from its release env, which is the correct one:
-today `db_node3_dbg` (TMC2660, no limit), `db_node4_dbg` (adds a laser) and
-`db_node2_laser_dbg` (no limit) don't match theirs. Those debug builds change;
-no release build does.
+The `_dbg` envs go; the release envs are the correct board facts. Today
+`db_node3_dbg` (TMC2660, no limit), `db_node4_dbg` (adds a laser) and
+`db_node2_laser_dbg` (no limit) don't match theirs. Node 3 carries the laser.
+No release build changes.
 
 **Files:** `platformio.ini`. **Docs:** `system/firmware-build.md`,
 `system/nodes.md`, and `AGENTS.md` and `README.md` where they name envs.
@@ -345,9 +348,9 @@ no release build does.
 
 **Type:** feature. **Depends on:** branches 1, 2 and 2b.
 
-**Purpose:** the bootloader in `src/node_boot/`, release and `_dbg` builds: the boot decision,
+**Purpose:** the bootloader in `src/node_boot/`, with and without its console: the boot decision,
 the crash counter, the command handler with the bus as its front end and the
-console as a second in `_dbg`, `NAK_IN_BOOTLOADER`, the new commands and node
+console as a second when on, `NAK_IN_BOOTLOADER`, the new commands and node
 type in `include/common.h`, `CMD_BOOT_ENTER` in the application, and the DB32
 applications linked after the boot section. The identity moves into the boot
 section: `NODE_ID` leaves the application build, which reads the id from the
