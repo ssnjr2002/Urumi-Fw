@@ -16,8 +16,7 @@ Numbers marked ~ are estimates; branch 1 measures them.
 ## Scope
 
 * **AVR128DB32 nodes only.** The ATtiny boards are removed from the repo
-  (branch 2); their DB32 replacements already exist (`vac_db_node7`,
-  `knife_node8`, `db_node1`–`db_node6`; `node1`–`node8` after branch 2b).
+  (branch 2); their DB32 replacements are `node1`–`node8` (branch 2b).
 * **Out of scope:** hot plugging the knife and BLTouch modules. This plan's
   wait-for-`RUN` boot gives it a clean attach path (a new module appears in its
   bootloader, is checked, updated if needed, then run and bound), but the
@@ -64,20 +63,32 @@ internal oscillator is on every board, whatever crystal (16, 20, 24 MHz, or
 none) the application uses. Before jumping it returns the clock to its reset
 state.
 
-One source for every DB32 board; only the identity differs per node. Branch 1 measures its baud error against the
-bus; if the margin is too thin, the fallbacks are auto-baud or autotune
-against a 32 kHz crystal.
+One source for every DB32 board; only the identity differs per node. Branch 1
+measured its baud error against the bus; if the margin were too thin, the
+fallbacks would be auto-baud or autotune against a 32 kHz crystal.
 
 ### Boot
 
-At reset, the bootloader stays in bootloader mode until the controller sends
-`RUN`, unless one of these keeps it there regardless:
+After every reset the bootloader stays in bootloader mode until the controller
+sends `CMD_BOOT_RUN`. It never jumps on its own, so nothing has to survive a
+reset to keep it there: no magic word, no reserved RAM.
 
-* no valid record (blank, or an update cut off);
-* the folded CRC fails;
-* the application asked (a magic value in a GPR, then a software reset);
-* crash loop: N consecutive watchdog resets, counted in RAM that survives a
-  reset; the application clears the count once it has run healthily.
+* **`CMD_BOOT_RUN`** checks the record and the folded CRC. Sent to one node,
+  it acks, waits until the ack has left the USART and DE is released, then
+  jumps; with no valid record or a failed CRC it NAKs and stays. Broadcast,
+  it gets no reply.
+* **The ack means "image valid, jumping",** not "running": the first ping the
+  application answers confirms that. The application answers within
+  milliseconds: the id blink leaves its `setup()`, and the bootloader has no
+  LED (the pin differs between boards).
+* **`CMD_ENTER_BOOT`** (application side) acks, then resets the chip; the node
+  comes back in its bootloader and waits.
+* **No crash counter on the node.** An application that crashes and resets
+  lands in its bootloader and stays there; it runs again only if the
+  controller sends `RUN`, so the controller counts (branch 4).
+* **The bootloader leaves `RSTCTRL.RSTFR` set** (branch 1, Outcome). The GPRs
+  can't carry anything across a reset: every reset clears them (datasheet
+  §9.2.1, Table 14-1).
 
 `RUN` is broadcast at the end of the controller's boot sweep, and sent to one
 node after an update. A node never runs without a controller, as today.
@@ -93,18 +104,32 @@ The bootloader looks like a node to Core 1:
   so the controller can tell "in bootloader" from "unknown command";
 * ignores stream bytes, refuses engage, so it is never bound to a slot.
 
-New commands, in `include/common.h`. Names proposed, not settled: `CMD_` stays
-the prefix of every command byte, and `BOOT_` marks the bootloader's.
+New commands, in `include/common.h`. `CMD_BOOT_*` are the bootloader's;
+`CMD_ENTER_BOOT` is the application's. An application NAKs a `CMD_BOOT_*`
+with `NAK_UNSUPPORTED`, as one built before this plan does; `CMD_GET_TYPE`
+tells the host which program is answering.
 
 | Command | Does |
 | --- | --- |
-| `CMD_BOOT_ENTER` | application side: set the magic, software reset |
-| `CMD_BOOT_INFO` | identity, bootloader version, record status, application CRC, crash count |
+| `CMD_ENTER_BOOT` | application side: ack, then software reset |
+| `CMD_BOOT_INFO` | identity, bootloader version, record status, application CRC |
 | `CMD_BOOT_ERASE` | wipes the record first, then the application pages |
 | `CMD_BOOT_WRITE addr, data` | writes a chunk; refuses addresses outside the application |
 | `CMD_BOOT_COMMIT length, crc` | computes the folded CRC over flash; writes the record only on a match |
 | `CMD_BOOT_READ addr, n` | reads a chunk back |
-| `CMD_BOOT_RUN` | jumps, if the record is valid; broadcast allowed |
+| `CMD_BOOT_RUN` | acks and jumps if the record and CRC are valid, else NAKs; broadcast allowed |
+
+Command ranges (`system/bus.md` changes to match; no command moves):
+
+| Range | Honoured by |
+| --- | --- |
+| 0x01–0x0F | every node's core; only these and `CMD_BOOT_RUN` may be broadcast |
+| 0x10–0x7F | one type each; values overlap between types |
+| 0x80–0x8F | the bootloader (`CMD_BOOT_*`), and `CMD_ENTER_BOOT` in the application |
+| 0x90–0xFE | reserved |
+
+`CMD_GET_POS` (0x03), stepper-only inside the generic range, duplicates
+`CMD_NODE_STATUS`; branch 3 removes it.
 
 `len` is one byte, so `WRITE` and `READ` move chunks of up to ~240 bytes, not
 whole 512-byte pages; the bootloader buffers a page.
@@ -153,18 +178,29 @@ Flow control reuses the wire's existing patterns (`system/wire.md` §7, §9).
 A write is bound by the node's flash, ~4 s per 128 KB; a read by the bus,
 ~1.5 s (branch 1, Outcome).
 
-### Debug bootloader
+### Identity
 
-The application's console (`src/node/debug_console.cpp`) is a second front end
-to the bus's handlers: it parses an ASCII hex line, adds the CRC, calls the
-same `routeCommand()` and prints the reply. The bootloader does the same: one
-command handler, the bus as its front end, and with the console on the console
-as a second. On the bench `scripts/node_console.py` then plays the controller:
-it sends `RUN`, and reads and flashes a node with no Pico.
+One byte at `0x07F0`, the end of the boot section with `BOOTSIZE` 4, compiled
+in from `BOOT_NODE_ID`. `0xFF` means no identity: erased flash reads it, an
+unprovisioned `node_boot` defaults to it, and it is the broadcast address,
+never a node's. No magic or check copy: nothing but UPDI writes the boot
+section, and `CMD_BOOT_INFO` carries the bootloader's version.
 
-* **Line length:** the application's console line is 64 characters, about 20
-  bytes; a `WRITE` chunk in hex is three characters a byte. The bootloader's
-  console takes a longer line or smaller chunks; branch 3 settles which.
+With no identity the node stays off the bus: the bootloader refuses `RUN`,
+broadcast included, and an application that reads `0xFF` ignores the bus. Its
+console still answers.
+
+### Consoles
+
+Both consoles, the application's (`src/node/debug_console.cpp`) and the
+bootloader's, carry binary frames over 8N1 on USART1: the bus frame,
+`[id][cmd][len][payload][crc8]`, with no 9th bit. Each is a second front end to
+its program's command handler, with the bus's CRC check; the frame code is
+shared in `include/`. `scripts/node_console.py` converts between what you type
+and frames, so a plain serial terminal no longer drives a node. On the bench
+it plays the controller: it sends `RUN`, and reads and flashes a node with no
+Pico.
+
 * **No Arduino core:** the bootloader is its own program, with its own minimal
   USART code for both ports, not `Serial`.
 
@@ -179,7 +215,8 @@ include/           what both share: command numbers, frame, CRC-8,
 ```
 
 The bootloader can't include `board/avr128db32/board.h` (it pulls in
-`Arduino.h`); it defines its three pins (PF0, PF1, PF3) itself.
+`Arduino.h`); it defines its pins itself: the bus on PF0, PF1 and PF3, and
+with the console on, USART1 on PC0 and PC1.
 
 ### Envs
 
@@ -216,9 +253,9 @@ The bootloader can't include `board/avr128db32/board.h` (it pulls in
   `PLATFORMIO_BUILD_DIR` in `nodeN`'s own folder, set only for that child
   process, then avrdude over UPDI: chip erase, `BOOTSIZE`, the bootloader. One
   board at a time: the UPDI clip moves.
-* **Upload** on `nodeN` sends the application over the bus (branch 5; over the
-  console through `node_console.py` until then). A UPDI upload of the
-  application needs `-D` so the bootloader survives.
+* **Upload** on `nodeN` sends the application over the bus from branch 5.
+  Until then it stays UPDI, with `upload_flags = -D` so the bootloader
+  survives; `node_console.py` can also flash a node with its console on.
 * **`all_nodes`:** General › **Upload** builds every `nodeN` and flashes each
   over the bus. A native env can't take a custom upload (its **Upload** runs
   the program it built), so `all_nodes` is an AVR env that builds a throwaway
@@ -367,14 +404,16 @@ No release build changes.
 
 **Type:** feature. **Depends on:** branches 1, 2 and 2b.
 
-**Purpose:** the bootloader in `src/node_boot/`, with and without its console: the boot decision,
-the crash counter, the command handler with the bus as its front end and the
-console as a second when on, `NAK_IN_BOOTLOADER`, the new commands and node
-type in `include/common.h`, `CMD_BOOT_ENTER` in the application, and the DB32
+**Purpose:** the bootloader in `src/node_boot/`, with and without its
+console: the wait for `RUN`, the command handler with the bus as its front
+end and the console as a second when on, `NAK_IN_BOOTLOADER`, the new commands and node
+type in `include/common.h`, `CMD_ENTER_BOOT` in the application (and the id
+blink gone from its `setup()`, and its console speaking binary frames), and the DB32
 applications linked after the boot section. The identity moves into the boot
 section: `NODE_ID` leaves the application build, which reads the id from the
 bootloader's fixed address. `node_boot`, `node_boot_dbg` and Upload Bootloader
-arrive. Tested from the PC through
+arrive. `CMD_GET_POS` goes, in a commit of its own: its handler, its line in
+`common.h` and `node_console.py`'s `getpos`; nothing else sends it. Tested from the PC through
 `scripts/node_console.py`, which learns to run, read and flash a node, before
 the Pico can relay.
 
@@ -392,6 +431,14 @@ the Pico can relay.
 
 **Purpose:** the Core 0 relay command, refused unless idle; `RUN` broadcast at
 the end of the boot sweep; bootloader-mode nodes recognised and never bound.
+On `NAK_IN_BOOTLOADER`:
+
+* **Idle:** send `RUN`, wait for a ping, retry the command. A NAK on `RUN` is
+  the fault "no valid application"; `NAK_IN_BOOTLOADER` again after a good
+  `RUN` is "application crashes on start". The controller stops after 3
+  `RUN`s to one node.
+* **During a job or a leg:** an alarm, "node reset". The node has lost its
+  position and datum; it gets `RUN` as the alarm clears, and homes again.
 
 **Files:** `src/rp2350/core0/cmd/table.h`, `src/rp2350/core1/bus/`.
 **Docs:** `system/controller.md`, `system/bus.md`, `reference/commands.md`.
@@ -403,7 +450,7 @@ the end of the boot sweep; bootloader-mode nodes recognised and never bound.
 **Type:** feature. **Depends on:** branch 4.
 
 **Purpose:** the update in `urumi-host`: `INFO`, metadata check, optional
-`READ` backup, `ENTER_BOOTLOADER`, `ERASE`, `WRITE`…, `COMMIT`, `RUN`, `INFO`.
+`READ` backup, `ENTER_BOOT`, `ERASE`, `WRITE`…, `COMMIT`, `RUN`, `INFO`.
 `nodeN`'s **Upload** goes over the bus, and `all_nodes` arrives.
 
 **Files:** `web/src/` (packets, a new update module), `web/demo` if it gets a
@@ -414,21 +461,15 @@ changes.
 
 ## Open questions
 
-* **Command names:** `CMD_BOOT_*` is proposed; settle it before branch 3.
 * **Core 0 ↔ Core 1:** how update requests reach the bus side, which Core 1
   owns.
-* **Command numbers:** bus.md gives 0x01–0x1F to generic commands, but
-  `CMD_SERVO_SET` (0x10) to `CMD_KNIFE_BLOWER` (0x13) are type-specific and sit
-  in that range. Settle the ranges before numbering the new commands.
-* **Crash-loop threshold N**, and how long the application runs before it
-  clears the count.
+* **Watchdog:** the node application has none. Its own change: a timeout, a
+  feed point in `loop()`, and what a reset mid-move means. A watchdog reset
+  lands in the bootloader like any other.
 * **Image metadata:** where the build puts the node id and version so the host
   can read them from the image file.
-* **Bench check:** that the NVM controller refuses self-programming writes to
+* **Bench check (deferred):** that the NVM controller refuses self-programming writes to
   BOOTCODE, from the bootloader itself. The identity's "UPDI only" rests on it.
-* **Identity address and layout:** a fixed address at the end of the boot
-  section (`0x07F0` with `BOOTSIZE` 4), and whether it carries a magic and an
-  inverted copy of the id.
 * **Out of this plan:** `BUS_ADDR_MAX` set from `env:pico`'s build flags
   (today a literal in `shared_state.h`, `config_decode.h` and
   `web/src/transport/sim.ts`); `hall_capture` may be due for deletion.
