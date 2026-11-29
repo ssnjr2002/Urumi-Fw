@@ -61,7 +61,7 @@ Every node is an AVR128DB32, an AVR from Microchip's newer families.
 
 The bus USART carries RS485 to the controller. The console USART is a second
 serial port, wired on some boards to a USB adapter, that the debug builds use
-to talk to a PC directly (see [Debug builds](#debug-builds)). Which USART is
+to talk to a PC directly (see [The console](#the-console)). Which USART is
 which is set in the board's `board.h`, not in the build file, but it matters
 to the build: a probe or console build has to pick the free one.
 
@@ -239,41 +239,48 @@ The default env, `none`, builds nothing: its pre-script
 (`scripts/pio/no_env.py`) stops the build and asks for an env, so plain
 `pio run` fails and every build names its env with `-e`.
 
-### Templates and types
+### Node envs
 
-The file has two kinds of non-env section for the nodes:
+The node sections form a chain, each extending the one before:
 
-* **MCU template**, one per chip: `avr128db_base`. It sets the platform,
-  board, clock and upload protocol, and adds `node_core` (the sources every
-  node compiles) and the chip's board include path.
-* **Node types**: `type_stepper`, `type_vacuum`, `type_knife`. Each adds its
-  `types/` directory and its `NODE_TYPE` flag. The vacuum and knife types
-  also add the generic receive interrupt, `rs485/isr_generic.cpp`; the
-  stepper type has its own.
-
-A node env joins one of each:
+* **`avr128db_base`**, the MCU template: platform, board, clock, upload
+  protocol and the board include path. The scratch envs extend it too.
+* **`node_app`**: the sources every node compiles, the console's included.
+* **`app_stepper`, `app_vacuum`, `app_knife`**: each adds its `types/`
+  directory and its `NODE_TYPE` flag. The vacuum and knife types also add the
+  generic receive interrupt, `rs485/isr_generic.cpp`; the stepper type has
+  its own.
+* **`node1`–`node8`**: one env per physical board, adding its id and its
+  board facts.
 
 ```ini
-[env:vac_db_node7]
-extends          = avr128db_base
-build_src_filter = ${avr128db_base.build_src_filter} ${type_vacuum.build_src_filter}
-build_flags      = ${avr128db_base.build_flags} ${type_vacuum.build_flags} -DNODE_ID=7 -DRS485_USE_XDIR -DBOARD_DB32_VACUUM -DNODE_HAS_PROBE_REPLY
+[env:node7]
+extends        = app_vacuum
+custom_node_id = 7
+build_flags    =
+    ${app_vacuum.build_flags}
+    -DNODE_ID=${this.custom_node_id}
+    -DRS485_USE_XDIR
+    -DBOARD_DB32_VACUUM
+    -DNODE_HAS_PROBE_REPLY
 ```
 
-`extends` takes every setting from the template. That alone isn't enough,
-because when an env sets a key the template also sets, the env's value
-replaces the template's; it doesn't add to it. Both the template and the type
-need to contribute to `build_src_filter` and `build_flags`, so the env
-rebuilds those two keys by naming both sections with `${section.key}`, then
-adds its own flags. Everything else, such as the clock and upload protocol,
-comes through `extends`.
+`extends` takes every setting from the section named, but when an env sets a
+key its parent also sets, the env's value replaces the parent's; it doesn't
+add to it. So each layer that adds to `build_src_filter` or `build_flags`
+starts with its parent's value, `${parent.key}`. A node env inherits its
+sources whole and sets only `build_flags`, and the knife node also its clock.
+
+`custom_node_id` is the node's id. `${this.…}` reads the env being built only
+when it is written in that env, so each node env sets `NODE_ID` from it
+itself.
 
 ### Flags
 
 The flags an env sets fall into four groups.
 
 * **Identity:** `NODE_TYPE` (from the type section) and `NODE_ID` (from the
-  env).
+  env's `custom_node_id`).
 * **Board facts:** `RS485_USE_XDIR`, `BOARD_DB32_VACUUM`, the driver chip,
   `DRV_MICROSTEPPING`, `LIMIT_ACTIVE_HIGH` (see
   [Board facts that are flags](#board-facts-that-are-flags)).
@@ -286,13 +293,15 @@ The flags an env sets fall into four groups.
 
 What each flag does is listed in `AGENTS.md`.
 
-### Debug builds
+### The console
 
-An env ending in `_dbg` is a node built with a serial console on the console
-USART, so a PC can drive the node through `scripts/node_console.py` with no
-controller or bus. It needs two things, not one: the flag
-`NODE_DEBUG_CONSOLE` and the source `+<node/debug_console.cpp>`. The bus
-still works in a debug build.
+`NODE_DEBUG_CONSOLE` in a node env's flags turns on a serial console on the
+board's USB-serial USART, so a PC can drive the node through
+`scripts/node_console.py` with no controller or bus. There is no separate
+debug env: add the flag to the node's env and upload it, remove it and upload
+again. `node_app` always compiles `debug_console.cpp`, which is empty without
+the flag. The bus works the same either way. The console can't be on with
+`NODE_HAS_SILENCE_TIMEOUT`.
 
 ### The controller env
 

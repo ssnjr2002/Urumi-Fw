@@ -542,7 +542,7 @@ connected and is there to stop it.
   * the demo UI, through the serial bridge (`web/demo/bridge/`) and
     `shim.js`, when the browser has no port picker;
   * scripts: pyserial against the Pico's port, or `scripts/node_console.py`
-    against a `_dbg` node.
+    against a node with its console on.
 * **Report** what was run and what the machine did, step by step, with any
   faults and their text. Never describe a step that wasn't run.
 * **Leave it as found:** say what is mounted, homed and zeroed at the end,

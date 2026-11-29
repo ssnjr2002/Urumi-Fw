@@ -121,8 +121,8 @@ Every field: [docs/system/config.md](docs/system/config.md).
 
 ### Flash a node
 
-Each node has its own env, named after its type and node id. For example,
-to flash the vacuum node with id 7:
+Each node has its own env, named after its node id. For example,
+to flash the vacuum node, `node7`:
 
 1. Connect a serial UPDI adapter to the node's UPDI pin and plug the adapter
    into the PC.
@@ -130,16 +130,16 @@ to flash the vacuum node with id 7:
    icon) in VS Code's status bar, or name it in the env in `platformio.ini`:
 
    ```ini
-   [env:vac_node7]
+   [env:node7]
    upload_port = COM5
    ```
 
    With neither, PlatformIO picks a port itself.
-3. In the PlatformIO sidebar, open **Project Tasks → vac_node7 → General**
+3. In the PlatformIO sidebar, open **Project Tasks → node7 → General**
    and click **Upload**.
 
-An env ending in `_dbg` builds a node you can drive
-from a PC with `scripts/node_console.py`, with no controller or bus.
+Add `-DNODE_DEBUG_CONSOLE` to a node's `build_flags` to drive it from a PC
+with `scripts/node_console.py`, with no controller or bus.
 
 ### Run the console
 
