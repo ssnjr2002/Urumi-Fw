@@ -1,6 +1,6 @@
 # Node bootloader: update DB32 nodes over the bus
 
-**Open.** Branches 1–2 done; branches 3–5 not started.
+**Open.** Branches 1–2 done; branches 2b and 3–5 not started.
 
 Today every node is flashed over UPDI (`upload_protocol = serialupdi` in
 `platformio.ini`); the application starts at address 0 and owns the chip, so
@@ -17,7 +17,7 @@ Numbers marked ~ are estimates; branch 1 measures them.
 
 * **AVR128DB32 nodes only.** The ATtiny boards are removed from the repo
   (branch 2); their DB32 replacements already exist (`vac_db_node7`,
-  `knife_node8`, `db_node1`–`db_node6`).
+  `knife_node8`, `db_node1`–`db_node6`; `node1`–`node8` after branch 2b).
 * **Out of scope:** hot plugging the knife and BLTouch modules. This plan's
   wait-for-`RUN` boot gives it a clean attach path (a new module appears in its
   bootloader, is checked, updated if needed, then run and bound), but the
@@ -32,10 +32,14 @@ Numbers marked ~ are estimates; branch 1 measures them.
 | --- | --- |
 | bootloader | the program in the boot section; runs first after every reset |
 | application | the node firmware, after the boot section |
-| identity | node ID, node type and board, in USERROW; written over UPDI only |
+| identity | the node id, compiled into the bootloader at a fixed address at the end of the boot section; written over UPDI only |
 | record | the last application page: length, folded CRC-32, magic |
 | folded CRC | `CRC32(identity ‖ start address ‖ image)` |
 | bootloader mode | the node is in its bootloader, answering the bus |
+| board facts | how a board is wired (driver, limit or Hall, polarity, laser, crystal): build flags of its `nodeN` env |
+| `nodeN` | the env of one physical board: its type, board facts and `custom_node_id` |
+| Upload Bootloader | `nodeN`'s custom target: fuses, bootloader and identity over UPDI; **Upload Bootloader Debug** writes the console build |
+| `all_nodes` | the env whose **Upload** flashes every node over the bus |
 
 ## Decisions
 
@@ -45,8 +49,7 @@ Numbers marked ~ are estimates; branch 1 measures them.
 | --- | --- | --- |
 | Application flash | yes | yes |
 | EEPROM | yes | yes, if a node uses it |
-| Identity (USERROW) | yes | no: no command writes it |
-| Boot section | yes | no: hardware-protected by `BOOTSIZE` |
+| Boot section, identity included | yes | no: hardware-protected by `BOOTSIZE` |
 | Fuses, lock bits | yes | no: software can't write them on the Dx |
 
 Anything that could make a node unreachable on the bus is UPDI-only. The DB's
@@ -61,7 +64,7 @@ internal oscillator is on every board, whatever crystal (16, 20, 24 MHz, or
 none) the application uses. Before jumping it returns the clock to its reset
 state.
 
-One binary for every DB32 board. Branch 1 measures its baud error against the
+One source for every DB32 board; only the identity differs per node. Branch 1 measures its baud error against the
 bus; if the margin is too thin, the fallbacks are auto-baud or autotune
 against a 32 kHz crystal.
 
@@ -108,8 +111,8 @@ whole 512-byte pages; the bootloader buffers a page.
 
 ### Checks
 
-* **Host:** reads `INFO`, checks it against the image's build metadata and
-  refuses with a readable reason.
+* **Host:** reads `INFO`, checks its id against the node the image was built
+  for (`nodeN`'s `custom_node_id`) and refuses with a readable reason.
 * **Node:** the folded CRC at `COMMIT` and at every boot. It trusts nothing the
   host says.
 * A valid image with a bug passes every check; recovery is a power-cycle,
@@ -164,6 +167,63 @@ it sends `RUN`, and reads and flashes a node with no Pico.
   console takes a longer line or smaller chunks; branch 3 settles which.
 * **No Arduino core:** the bootloader is its own program, with its own minimal
   USART code for both ports, not `Serial`.
+
+### Codebase
+
+```text
+src/node/          the application, unchanged
+src/node_boot/     the bootloader: boot decision, command handler, bus,
+                   console (_dbg), flash and CRC
+include/           what both share: command numbers, frame, CRC-8,
+                   identity address
+```
+
+The bootloader can't include `board/avr128db32/board.h` (it pulls in
+`Arduino.h`); it defines its three pins (PF0, PF1, PF3) itself.
+
+### Envs
+
+```ini
+[node_boot_base]   ; bare metal, toolchain-atmelavr, OSCHF 24 MHz, BOOTSIZE 4
+[env:node_boot]       ; extends node_boot_base
+[env:node_boot_dbg]   ; extends node_boot_base, -DBOOT_DEBUG_CONSOLE
+
+[node_app]         ; avr128db_base, linked at 0x800, upload_bootloader.py
+[app_stepper]      ; node_app + stepper sources and NODE_TYPE (likewise
+[app_vacuum]       ;   vacuum, knife); replaces today's type_* mixins
+[app_knife]
+[env:nodeN]        ; extends app_<type>: custom_node_id, board facts, f_cpu
+[env:nodeN_dbg]    ; extends env:nodeN: + debug_console.cpp, NODE_DEBUG_CONSOLE
+[env:all_nodes]    ; AVR env, upload_protocol = custom: flashes every node
+```
+
+* **`nodeN` inherits its sources** from `app_<type>` and adds only board
+  facts to `build_flags`. `extends` replaces a key, so each layer pastes its
+  parent's value with `${…}`.
+* **`nodeN_dbg` extends `nodeN`,** so a debug build can't drift from its
+  release build.
+* **`node_boot` and `node_boot_dbg`** hold the bootloader's settings and
+  toolchain in one place, and give the editor its include paths. Their
+  **Build** checks the bootloader and its size, with no identity
+  (`BOOT_NODE_ID` defaults to `0xFF`). Their **Upload** refuses and points to
+  `nodeN`.
+* **Upload Bootloader** (`scripts/pio/upload_bootloader.py`, a post script of
+  `node_app`) registers `upload_bootloader` and `upload_bootloader_dbg`. Each
+  runs `pio run -e node_boot[_dbg]` with
+  `PLATFORMIO_BUILD_FLAGS=-DBOOT_NODE_ID=<custom_node_id>` and
+  `PLATFORMIO_BUILD_DIR` in `nodeN`'s own folder, set only for that child
+  process, then avrdude over UPDI: chip erase, `BOOTSIZE`, the bootloader. One
+  board at a time: the UPDI clip moves.
+* **Upload** on `nodeN` sends the application over the bus (branch 5; over the
+  console through `node_console.py` until then). A UPDI upload of the
+  application needs `-D` so the bootloader survives.
+* **`all_nodes`:** General › **Upload** builds every `nodeN` and flashes each
+  over the bus. A native env can't take a custom upload (its **Upload** runs
+  the program it built), so `all_nodes` is an AVR env that builds a throwaway
+  program first.
+* **Scratch envs stay whole-chip:** linked at 0, UPDI with chip erase. A
+  scratch upload erases bootloader, identity and application; **Upload
+  Bootloader** then **Upload** puts the node back.
 
 ## Branches
 
@@ -261,20 +321,44 @@ ATtiny branches in `src/node/board/avr128db32/vacuum/vacuum.h`,
   drifted far past their stamps, which were not moved; each needs a full
   check against its diff.
 
+### Branch 2b: `refactor/node-envs`
+
+**Type:** refactor. **Depends on:** branch 2.
+
+**Purpose:** the application side of [Envs](#envs), without the bootloader:
+`node_app`, `app_stepper`, `app_vacuum`, `app_knife`, `nodeN` and
+`nodeN_dbg`, renamed from `db_nodeN`, `vac_db_node7` and `knife_node8`.
+`NODE_ID` still comes from the build, set from `custom_node_id`, and the
+application stays at address 0.
+
+Each `_dbg` env is rebuilt from its release env, which is the correct one:
+today `db_node3_dbg` (TMC2660, no limit), `db_node4_dbg` (adds a laser) and
+`db_node2_laser_dbg` (no limit) don't match theirs. Those debug builds change;
+no release build does.
+
+**Files:** `platformio.ini`. **Docs:** `system/firmware-build.md`,
+`system/nodes.md`, and `AGENTS.md` and `README.md` where they name envs.
+
+**Status:** not started.
+
 ### Branch 3: `feature/node-bootloader`
 
-**Type:** feature. **Depends on:** branches 1 and 2.
+**Type:** feature. **Depends on:** branches 1, 2 and 2b.
 
-**Purpose:** the bootloader, release and `_dbg` builds: the boot decision,
+**Purpose:** the bootloader in `src/node_boot/`, release and `_dbg` builds: the boot decision,
 the crash counter, the command handler with the bus as its front end and the
 console as a second in `_dbg`, `NAK_IN_BOOTLOADER`, the new commands and node
 type in `include/common.h`, `CMD_BOOT_ENTER` in the application, and the DB32
-applications linked after the boot section. Tested from the PC through
+applications linked after the boot section. The identity moves into the boot
+section: `NODE_ID` leaves the application build, which reads the id from the
+bootloader's fixed address. `node_boot`, `node_boot_dbg` and Upload Bootloader
+arrive. Tested from the PC through
 `scripts/node_console.py`, which learns to run, read and flash a node, before
 the Pico can relay.
 
-**Files:** a bootloader source tree and its two envs, `avr128db_base` in
-`platformio.ini`, `include/common.h`, `src/node/`, `scripts/node_console.py`.
+**Files:** `src/node_boot/`, `node_boot_base` and `node_app` in
+`platformio.ini`, `scripts/pio/upload_bootloader.py`, `include/common.h`,
+`src/node/`, `scripts/node_console.py`.
 **Docs:** `system/nodes.md`, `system/bus.md`, `system/firmware-build.md`,
 `reference/commands.md`, `reference/packets.md`.
 
@@ -298,9 +382,10 @@ the end of the boot sweep; bootloader-mode nodes recognised and never bound.
 
 **Purpose:** the update in `urumi-host`: `INFO`, metadata check, optional
 `READ` backup, `ENTER_BOOTLOADER`, `ERASE`, `WRITE`…, `COMMIT`, `RUN`, `INFO`.
+`nodeN`'s **Upload** goes over the bus, and `all_nodes` arrives.
 
 **Files:** `web/src/` (packets, a new update module), `web/demo` if it gets a
-UI. **Docs:** `reference/host-api/`, `system/host-build.md` if the build
+UI, `node_app` and `all_nodes` in `platformio.ini`, the upload script. **Docs:** `reference/host-api/`, `system/host-build.md` if the build
 changes.
 
 **Status:** not started.
@@ -315,5 +400,13 @@ changes.
   in that range. Settle the ranges before numbering the new commands.
 * **Crash-loop threshold N**, and how long the application runs before it
   clears the count.
-* **Image metadata:** where the build puts node type, board and version so the
-  host can read them from the image file.
+* **Image metadata:** where the build puts the node id and version so the host
+  can read them from the image file.
+* **Bench check:** that the NVM controller refuses self-programming writes to
+  BOOTCODE, from the bootloader itself. The identity's "UPDI only" rests on it.
+* **Identity address and layout:** a fixed address at the end of the boot
+  section (`0x07F0` with `BOOTSIZE` 4), and whether it carries a magic and an
+  inverted copy of the id.
+* **Out of this plan:** `BUS_ADDR_MAX` set from `env:pico`'s build flags
+  (today a literal in `shared_state.h`, `config_decode.h` and
+  `web/src/transport/sim.ts`); `hall_capture` may be due for deletion.
