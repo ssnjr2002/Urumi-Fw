@@ -51,7 +51,6 @@
 #define NODE_FLAG_LEG     0x08  // a leg is running or its answer is not ready
 
 // ─── Stepper commands ────────────────────────────────────────────────────────
-#define CMD_GET_POS  0x03   // stepper: reply = status payload (above)
 #define CMD_ENGAGE   0x20   // stepper: payload [slot] 0..3, 0xFF = disengage; ack = status payload
 #define CMD_LASER    0x21   // stepper (-DNODE_HAS_LASER only): payload [state 0/1]; NAK elsewhere
 #define CMD_NODE_STATUS 0x22 // any type; no payload; reply = status payload (above)

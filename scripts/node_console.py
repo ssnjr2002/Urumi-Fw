@@ -44,11 +44,10 @@ CMD = {
     "type":    0x06,
     "enable":  0x04,
     "disable": 0x05,
-    # getpos / engage / nodestat all answer with the SAME status payload —
+    # engage / nodestat both answer with the SAME status payload —
     # [type][flags][pos int32 BE][slot] for a stepper — from one serializer on the
     # node (buildNodeStatus). engage therefore reports position and enabled state
     # on the same transaction that does the bind.
-    "getpos":  0x03,   # stepper only
     "engage":  0x20,   # stepper: slot(0..3), 255=disengage
     "laser":   0x21,   # stepper (laser node only): state(0/1)
     "nodestat":0x22,   # any type; tail varies by type

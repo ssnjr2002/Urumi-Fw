@@ -344,15 +344,6 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
             return true;
         }
 #endif
-        case CMD_GET_POS: {
-            // The status, as CMD_NODE_STATUS.
-            reply[0] = NODE_ID;
-            reply[1] = CMD_GET_POS;
-            uint8_t n = buildNodeStatus(&reply[3]);
-            reply[2] = n;
-            *replyLen = 3 + n + 1;
-            return true;
-        }
         default:
             return false;
     }
