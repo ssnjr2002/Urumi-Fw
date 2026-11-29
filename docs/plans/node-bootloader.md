@@ -1,6 +1,6 @@
 # Node bootloader: update DB32 nodes over the bus
 
-**Open.** Branches 1–2 done; branches 2b and 3–5 not started.
+**Open.** Branches 1, 2 and 2b done; branches 3–5 not started.
 
 Today every node is flashed over UPDI (`upload_protocol = serialupdi` in
 `platformio.ini`); the application starts at address 0 and owns the chip, so
@@ -342,7 +342,26 @@ No release build changes.
 **Files:** `platformio.ini`. **Docs:** `system/firmware-build.md`,
 `system/nodes.md`, and `AGENTS.md` and `README.md` where they name envs.
 
-**Status:** not started.
+**Status:** merged. Unblocks branch 3.
+
+**Outcome:**
+
+* **`NODE_ID` is set in each `nodeN`,** not in `node_app`: `${this.…}`
+  resolves against the section it is written in, so in `node_app` it looked
+  for `custom_node_id` there and failed. Each node env carries
+  `-DNODE_ID=${this.custom_node_id}`. Branch 3 drops the line when the id
+  moves into the bootloader; its upload script reads `custom_node_id` from
+  the env.
+* **Release images unchanged:** `node1`–`node8` build byte-identical hex to
+  `db_node1`–`db_node6`, `vac_db_node7` and `knife_node8`.
+* **Out of scope:**
+  * `firmware-build.md` says each flag is described in `AGENTS.md`; it
+    isn't, anywhere.
+  * The console could carry binary frames instead of ASCII hex, with
+    `node_console.py` doing the conversion; the firmware would then share the
+    bus's CRC check and drop its text parser.
+  * `refactor/core-boundary` still holds ATtiny-era node sections and would
+    conflict in `platformio.ini`.
 
 ### Branch 3: `feature/node-bootloader`
 
