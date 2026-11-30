@@ -10,7 +10,7 @@
 static void filterNode(JsonObject f) {
     f["id"]      = true;
     f["type"]    = true;
-    f["present"] = true;
+    f["required"] = true;
 }
 
 static void filterAxis(JsonObject f) {
@@ -36,12 +36,12 @@ static void filterAxis(JsonObject f) {
 // Each returns false when the field is absent or has the wrong type.
 
 static bool readNode(JsonObjectConst j, CfgNode* out) {
-    JsonVariantConst id = j["id"], type = j["type"], present = j["present"];
-    if (!id.is<unsigned>() || !type.is<unsigned>() || !present.is<bool>()) return false;
+    JsonVariantConst id = j["id"], type = j["type"], required = j["required"];
+    if (!id.is<unsigned>() || !type.is<unsigned>() || !required.is<bool>()) return false;
     unsigned idV = id.as<unsigned>();
     out->id      = idV > 0xFF ? 0 : (uint8_t)idV;   // 0 fails the range check
     out->type    = (uint8_t)type.as<unsigned>();
-    out->present = present.as<bool>();
+    out->required = required.as<bool>();
     return true;
 }
 
@@ -279,7 +279,7 @@ static CfgDecodeError checkTools(const MachineCfg& c) {
     return CFG_DEC_OK;
 }
 
-// A powered tool's node: a present knife oscillator peripheral, or (bench
+// A powered tool's node: a knife oscillator peripheral, or (bench
 // builds) the laser's stepper node.
 static CfgDecodeError checkPower(const MachineCfg& c) {
     for (uint8_t i = 0; i < c.toolCount; i++) {
@@ -288,7 +288,7 @@ static CfgDecodeError checkPower(const MachineCfg& c) {
         bool ok = false;
         for (uint8_t k = 0; k < c.periphCount; k++) {
             const CfgNode& n = c.peripherals[k];
-            if (n.id == p.node.id && n.present && n.type == p.node.type &&
+            if (n.id == p.node.id && n.type == p.node.type &&
                 n.type == CFG_NODE_KNIFE_OSC) ok = true;
         }
 #ifdef ACCEPT_LASER_AS_POWER_TOOL
@@ -568,7 +568,7 @@ bool configAxisRange(const CfgAxis& a, float* lo, float* hi) {
 }
 
 float configUnlockRange(const CfgHead& h) {
-    return h.a.node.present ? h.a.unlockRange : 0.0f;
+    return h.a.node.required ? h.a.unlockRange : 0.0f;
 }
 
 void configWorkOrigin(const MachineCfg& c, float* x, float* y) {
@@ -586,5 +586,5 @@ void configSlotMap(const MachineCfg& cfg, uint8_t head, uint8_t none, uint8_t ou
     const CfgHead& h = cfg.heads[head];
     const CfgAxis* axes[4] = { &cfg.x, &cfg.y, &h.z, &h.a };
     for (int i = 0; i < 4; i++)
-        out[i] = axes[i]->node.present ? axes[i]->node.id : none;
+        out[i] = axes[i]->node.required ? axes[i]->node.id : none;
 }

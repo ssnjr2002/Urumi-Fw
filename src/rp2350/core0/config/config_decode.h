@@ -32,7 +32,7 @@
 struct CfgNode {
     uint8_t id;
     uint8_t type;
-    bool    present;
+    bool    required;   // down and not excluded raises F_BUS
 };
 
 // The homing block. Feeds are mm/s or deg/s.

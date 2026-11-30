@@ -12,6 +12,7 @@
 #include "../../ops/sequence.h"
 #include "../../planner/queue.h"
 #include "../../../ipc/shared_state.h"
+#include "../../ops/bus.h"
 #include "hardware/sync.h"
 
 static float   targetX, targetY, feed;
@@ -131,8 +132,8 @@ const char* gotoHead(uint8_t h, bool z, bool a, float deg) {
     if (z) if (const char* why = zReady(h)) return why;
     if (a) if (const char* why = aReady(h)) return why;
     const CfgHead& hd = machineCfg().heads[h];
-    z = z && hd.z.node.present && !zParked(h);
-    a = a && hd.a.node.present && !aAt(h, deg);
+    z = z && busIncludes(hd.z.node.id) && !zParked(h);
+    a = a && busIncludes(hd.a.node.id) && !aAt(h, deg);
     if (!z && !a) return nullptr;
     open(false);
     if (z && a) { turnHead = h; turnTo = deg; }

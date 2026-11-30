@@ -61,7 +61,7 @@ describe("rule: powerCoherent", () => {
     };
     const periph = { peripherals: [busNode(8, { type: NodeType.KNIFE_OSC })] };
 
-    it("accepts a present knife oscillator", () => {
+    it("accepts a knife oscillator", () => {
         expect(errors(knife({ node: { id: 8, type: 3 }, settleS: 0.3 }, periph))).toEqual([]);
     });
 
@@ -69,11 +69,14 @@ describe("rule: powerCoherent", () => {
         expect(errors(knife({ node: { id: 3, type: 1 }, settleS: 0 }, { laser: { node: 3 } } as Partial<MachineConfig>))).toEqual([]);
     });
 
+    it("accepts a knife oscillator that is not required", () => {
+        const loose = { peripherals: [busNode(8, { type: NodeType.KNIFE_OSC, required: false })] };
+        expect(errors(knife({ node: { id: 8, type: 3 }, settleS: 0 }, loose))).toEqual([]);
+    });
+
     it("errors on a node that is absent or not a knife oscillator", () => {
-        const absent = { peripherals: [busNode(8, { type: NodeType.KNIFE_OSC, present: false })] };
-        const msg = "tools.knife.power.node: {id: 8, type: 3} is not a present KNIFE_OSC " +
+        const msg = "tools.knife.power.node: {id: 8, type: 3} is not a KNIFE_OSC " +
             "peripheral or the laser's STEPPER node";
-        expect(errors(knife({ node: { id: 8, type: 3 }, settleS: 0 }, absent))).toContain(msg);
         expect(errors(knife({ node: { id: 8, type: 3 }, settleS: 0 }))).toContain(msg);
         expect(errors(knife({ node: { id: 3, type: 3 }, settleS: 0 }, { laser: { node: 3 } } as Partial<MachineConfig>)))
             .not.toEqual([]);
@@ -249,7 +252,7 @@ describe("rule: headsHaveAxesForAccepted", () => {
             [
                 toolHead(
                     axisConfig(busNode(3), 300),
-                    axisConfig(busNode(4, { present: false }), 45),
+                    axisConfig(busNode(4, { required: false }), 45),
                     { accepts: [ToolType.KNIFE] },
                 ),
             ],

@@ -7,8 +7,8 @@
 // refusal text after `err ` with nothing moved. Gating the machine state is the
 // caller's.
 
-// Park every present head's Z (LEGS), then the anchor in a straight line to
-// machine mm (mx, my) at `feed` (RING, owner RING_SEQ). X, Y and every present
+// Park every included head's Z (LEGS), then the anchor in a straight line to
+// machine mm (mx, my) at `feed` (RING, owner RING_SEQ). X, Y and every included
 // Z must be homed.
 const char* gotoLine(float mx, float my, float feed);
 
@@ -16,7 +16,7 @@ const char* gotoLine(float mx, float my, float feed);
 // planner (RING). That axis must be homed; no Z park.
 const char* gotoAxis(uint8_t k, float to, float feed);
 
-// LEGS: every present head's Z to its park position (`up`), or every present
+// LEGS: every included head's Z to its park position (`up`), or every included
 // head's A to machine 0 (`unlock`), at today's park speeds (steps.h parkZs,
 // unlockAs). Each must be homed.
 const char* gotoUp(void);

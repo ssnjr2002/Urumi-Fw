@@ -18,23 +18,23 @@ int32_t coordSteps(const CfgAxis& a, double units);
 // Where a linear home leaves the axis (configParkPos), in steps.
 int32_t parkSteps(const CfgAxis& a);
 
-// Every present head's Z node, homed or not; returns how many.
+// Every included head's Z node, homed or not; returns how many.
 uint8_t headZNodes(uint8_t* out);
 
-// Every present head's Z homed, and answering an enable, before anything moves.
+// Every included head's Z homed, and answering an enable, before anything moves.
 // Returns nullptr, or the refusal text (`not_homed`, `node N excluded|down|…`).
 const char* zsReady(void);
 
-// LEGS: park every present head's Z at its park position, in parallel, at its
+// LEGS: park every included head's Z at its park position, in parallel, at its
 // homing feeds. Each must be homed and enabled (the caller checks). Returns
 // nullptr, or the refusal text; a refusal after a leg was armed has failed the
 // sequence (homingAbandon).
 const char* parkZs(void);
 
-// Every present head's A node; returns how many.
+// Every included head's A node; returns how many.
 uint8_t headANodes(uint8_t* out);
 
-// zsReady for every present head's A (`a_not_homed`).
+// zsReady for every included head's A (`a_not_homed`).
 const char* asReady(void);
 
 // zsReady for head h's Z (`not_homed`) or A (`a_not_homed`); nullptr when
@@ -42,13 +42,13 @@ const char* asReady(void);
 const char* zReady(uint8_t h);
 const char* aReady(uint8_t h);
 
-// LEGS: every present head's A to machine 0, unlocking its holder, in
+// LEGS: every included head's A to machine 0, unlocking its holder, in
 // parallel. The target is absolute, so a cabled A unwinds whatever it turned.
 // As parkZs otherwise.
 const char* unlockAs(void);
 
 // LEGS: head h's Z to its park position, or its A to machine `deg`, as parkZs
-// and unlockAs for one head. The axis must be present and ready.
+// and unlockAs for one head. The axis must be included and ready.
 const char* parkZ(uint8_t h);
 const char* turnA(uint8_t h, float deg);
 

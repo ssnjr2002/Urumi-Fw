@@ -15,7 +15,7 @@ static constexpr uint16_t ALL_IDS = (uint16_t)(((1u << (BUS_ADDR_MAX + 1)) - 1) 
 
 // Bench placeholder: how long a node gets to answer as the expected program
 // after ENTER_BOOT or RUN, pinged every BUS_INCLUDE_POLL_MS.
-#define BUS_INCLUDE_WAIT_MS 1000
+#define BUS_INCLUDE_WAIT_MS 300
 #define BUS_INCLUDE_POLL_MS 20
 #define BUS_INCLUDE_RUNS    3
 
@@ -42,7 +42,7 @@ static uint16_t configNodes(void) {
     if (!machineCfgValid()) return 0;
     const MachineCfg& c = machineCfg();
     uint16_t m = 0;
-    auto add = [&m](const CfgNode& n) { if (n.present) m |= (1u << n.id); };
+    auto add = [&m](const CfgNode& n) { if (n.required) m |= (1u << n.id); };
     add(c.x.node);
     add(c.y.node);
     for (uint8_t h = 0; h < c.headCount; h++) { add(c.heads[h].z.node); add(c.heads[h].a.node); }

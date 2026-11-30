@@ -21,7 +21,7 @@ static MachineCfg twoHeads() {
     c.tools[1].chamberOffsets[0] = 15;
     c.tools[1].chamberOffsets[1] = 135;
     c.tools[1].chamberOffsets[2] = 375;
-    c.heads[0].a.node.present = c.heads[1].a.node.present = true;
+    c.heads[0].a.node.required = c.heads[1].a.node.required = true;
     return c;
 }
 
@@ -64,7 +64,7 @@ TEST_CASE("a tangential tool needs its head's A") {
     c.tools[0].aOffsetDeg = -90;
     const uint8_t mounted[2] = { 1, 1 };
     LayerMotion mo{};
-    c.heads[0].a.node.present = false;
+    c.heads[0].a.node.required = false;
     REQUIRE(layerResolve(c, mounted, hdr(1, 1), 10, &mo) == LAYER_OK);
     CHECK(mo.tangential);
     CHECK(mo.periodDeg == doctest::Approx(180));
@@ -85,7 +85,7 @@ TEST_CASE("a chamber layer carries its chamber's angle and needs its head's A") 
     CHECK(mo.chamberDeg == doctest::Approx(375));
     REQUIRE(layerResolve(c, mounted, hdr(1, 1), 10, &mo) == LAYER_OK);
     CHECK_FALSE(mo.chamber);
-    c.heads[0].a.node.present = false;
+    c.heads[0].a.node.required = false;
     CHECK(layerResolve(c, mounted, hdr(4, 0, 1), 10, &mo) == LAYER_NO_A);
 }
 
@@ -183,7 +183,7 @@ TEST_CASE("with a work area the handoff falls back to the lowest valid origin") 
 
 TEST_CASE("a head fits a tool that needs A only if it has one") {
     MachineCfg c = twoHeads();
-    c.heads[1].a.node.present = false;
+    c.heads[1].a.node.required = false;
     CHECK(layerHeadFits(c, c.tools[1], 0));
     CHECK_FALSE(layerHeadFits(c, c.tools[1], 1));   // chambers, no A
     CHECK(layerHeadFits(c, c.tools[0], 1));

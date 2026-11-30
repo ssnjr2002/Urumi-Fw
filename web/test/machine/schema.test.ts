@@ -24,18 +24,18 @@ import {
 import { toolLayer } from "../../src/toolpath/svg.js";
 
 describe("config: BusNode", () => {
-    it("defaults type=STEPPER, present=true", () => {
+    it("defaults type=STEPPER, required=true", () => {
         const n = busNode(1);
         expect(n.id).toBe(1);
         expect(n.type).toBe(NodeType.STEPPER);
-        expect(n.present).toBe(true);
+        expect(n.required).toBe(true);
     });
 
     it("accepts overrides", () => {
-        const n = busNode(5, { type: NodeType.VACUUM, present: false });
+        const n = busNode(5, { type: NodeType.VACUUM, required: false });
         expect(n.id).toBe(5);
         expect(n.type).toBe(NodeType.VACUUM);
-        expect(n.present).toBe(false);
+        expect(n.required).toBe(false);
     });
 });
 

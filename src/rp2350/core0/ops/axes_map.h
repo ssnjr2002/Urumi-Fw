@@ -30,7 +30,7 @@ AxesMapResult axesMapApply(const uint8_t* ids, bool keepWrongType,
 // slot request as above. `unalarm`, the probe exit.
 AxesMapResult axesMapRetry(const char** why = nullptr);
 
-// True when `node` is an axis node the config marks present.
+// True when `node` is an axis node that is included.
 bool axisNodeInConfig(uint8_t node);
 
 // Select head `h` (`select`): apply its slot map, then make it the controlled

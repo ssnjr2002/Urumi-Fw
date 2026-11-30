@@ -37,7 +37,7 @@ uint8_t headZNodes(uint8_t* out) {
     const MachineCfg& c = machineCfg();
     uint8_t n = 0;
     for (uint8_t h = 0; h < c.headCount; h++)
-        if (c.heads[h].z.node.present) out[n++] = c.heads[h].z.node.id;
+        if (busIncludes(c.heads[h].z.node.id)) out[n++] = c.heads[h].z.node.id;
     return n;
 }
 
@@ -46,7 +46,7 @@ uint8_t headANodes(uint8_t* out) {
     const MachineCfg& c = machineCfg();
     uint8_t n = 0;
     for (uint8_t h = 0; h < c.headCount; h++)
-        if (c.heads[h].a.node.present) out[n++] = c.heads[h].a.node.id;
+        if (busIncludes(c.heads[h].a.node.id)) out[n++] = c.heads[h].a.node.id;
     return n;
 }
 
@@ -84,12 +84,12 @@ const char* asReady(void) {
 
 const char* zReady(uint8_t h) {
     const CfgAxis& a = machineCfg().heads[h].z;
-    return a.node.present ? nodesReady(&a.node.id, 1, "not_homed") : nullptr;
+    return busIncludes(a.node.id) ? nodesReady(&a.node.id, 1, "not_homed") : nullptr;
 }
 
 const char* aReady(uint8_t h) {
     const CfgAxis& a = machineCfg().heads[h].a;
-    return a.node.present ? nodesReady(&a.node.id, 1, "a_not_homed") : nullptr;
+    return busIncludes(a.node.id) ? nodesReady(&a.node.id, 1, "a_not_homed") : nullptr;
 }
 
 static const char* armZ(const CfgAxis& a) {
@@ -107,13 +107,13 @@ static const char* armA(const CfgAxis& a, float deg) {
                          a.homing.rampSteps);
 }
 
-// Arm one leg per present head's axis; a refusal after the first abandons it.
+// Arm one leg per included head's axis; a refusal after the first abandons it.
 static const char* armAll(bool z) {
     const MachineCfg& c = machineCfg();
     bool armed = false;
     for (uint8_t h = 0; h < c.headCount; h++) {
         const CfgAxis& a = z ? c.heads[h].z : c.heads[h].a;
-        if (!a.node.present) continue;
+        if (!busIncludes(a.node.id)) continue;
         if (const char* why = z ? armZ(a) : armA(a, 0)) {
             if (armed) homingAbandon(a.node.id, LEGFAIL_REFUSED);
             return why;
@@ -144,7 +144,7 @@ bool aAt(uint8_t h, float deg) {
 bool aDeg(uint8_t h, float* deg) {
     const CfgAxis& a = machineCfg().heads[h].a;
     int32_t at;
-    if (!a.node.present || !nodeMachineSteps(a.node.id, &at)) return false;
+    if (!busIncludes(a.node.id) || !nodeMachineSteps(a.node.id, &at)) return false;
     *deg = (float)((a.invertDir ? -at : at) / (double)a.stepsPerUnit);
     return true;
 }

@@ -25,7 +25,7 @@
     "maxOvercut": 0,       // mm a zeroed tip may go below the bed
     "slew": {},
     "x": {
-      "node": { "id": 1, "present": true },
+      "node": { "id": 1, "required": true },
       "stepsPerUnit": 160,
       "maxFeed": 80,
       "maxAccel": 100,
@@ -46,7 +46,7 @@
       }
     },
     "y": {
-      "node": { "id": 2, "present": true },
+      "node": { "id": 2, "required": true },
       "stepsPerUnit": 160,
       "maxFeed": 80,
       "maxAccel": 100,
@@ -74,7 +74,7 @@
         "yOffset": -30,
         "probeSwitch": { "x": 13, "y": 26 }, // laser on the switch
         "z": {
-          "node": { "id": 3, "present": true },
+          "node": { "id": 3, "required": true },
           "stepsPerUnit": 1200,
           "maxFeed": 20,
           "maxAccel": 200,         // 500 lost steps on fast down-to-up reversals
@@ -96,7 +96,7 @@
           }
         },
         "a": {
-          "node": { "id": 4, "present": true },
+          "node": { "id": 4, "required": true },
           "unlockRange": 0.5,      // ±0.5°: the holder releases within about 1° in all
           "stepsPerUnit": 45.93,   // 16535 steps/rev at the index
           "maxFeed": 100,
@@ -122,8 +122,8 @@
         "yOffset": -30,
         "probeSwitch": { "x": 1173, "y": 23.5 },
         "z": {
-          // "node": { "id": 6, "present": true },
-          "node": { "id": 6, "present": false },   // off the bus: Z not cooperating
+          // "node": { "id": 6, "required": true },
+          "node": { "id": 6, "required": false },   // off the bus: Z not cooperating
           "stepsPerUnit": 600,
           "maxFeed": 20,
           "maxAccel": 500,
@@ -145,8 +145,8 @@
           }
         },
         "a": {
-          // "node": { "id": 5, "present": true },
-          "node": { "id": 5, "present": false },   // off the bus with head 1
+          // "node": { "id": 5, "required": true },
+          "node": { "id": 5, "required": false },   // off the bus with head 1
           "unlockRange": 0.5,
           "stepsPerUnit": 2.8694,  // 1033 steps/rev at the index, full step
           "maxFeed": 100,
@@ -169,8 +169,8 @@
     ],
     "defaultHead": 0,
     "peripherals": [
-      { "id": 7, "type": 2, "present": true },
-      { "id": 8, "type": 3, "present": false }   // off the bus
+      { "id": 7, "type": 2, "required": true },
+      { "id": 8, "type": 3, "required": false }   // off the bus
     ]
   },
   "tools": {

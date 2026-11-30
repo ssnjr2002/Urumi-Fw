@@ -51,7 +51,7 @@ uint8_t homeAxes(const CfgAxis** out) {
     if (!machineCfgValid()) return 0;
     const MachineCfg& c = machineCfg();
     uint8_t n = 0;
-    auto add = [&](const CfgAxis& a) { if (a.node.present) out[n++] = &a; };
+    auto add = [&](const CfgAxis& a) { if (busIncludes(a.node.id)) out[n++] = &a; };
     add(c.x);
     add(c.y);
     for (uint8_t h = 0; h < c.headCount; h++) { add(c.heads[h].z); add(c.heads[h].a); }

@@ -48,7 +48,7 @@ import { DEFAULTS } from "./defaults.js";
 interface JsonNode {
     readonly id: number;
     readonly type?: number;
-    readonly present?: boolean;
+    readonly required?: boolean;
 }
 
 interface JsonOpTarget {
@@ -173,7 +173,7 @@ interface JsonPeripheral {
     readonly id: number;
     /** Required — see the peripherals build step for why it cannot default. */
     readonly type: number;
-    readonly present?: boolean;
+    readonly required?: boolean;
 }
 
 interface JsonToolOverride {
@@ -386,7 +386,7 @@ export function parseConfig(json: string): ConfigResult {
 
     // ── build machine ─────────────────────────────────────────────────────
     // A peripheral's `type` is required: canRunTool matches tools against it, so
-    // a default would make an unrunnable tool look runnable. `present` defaults
+    // a default would make an unrunnable tool look runnable. `required` defaults
     // to true.
     const peripherals = (machine.peripherals ?? []).map((p, i) => {
         if (typeof p.id !== "number") {
@@ -396,11 +396,11 @@ export function parseConfig(json: string): ConfigResult {
             errors.push(`machine.peripherals[${i}].type: required (number, a NODE_TYPE_* value)`);
         }
         if (typeof p.id !== "number" || typeof p.type !== "number") {
-            return busNode(0, { present: false });
+            return busNode(0, { required: false });
         }
         return busNode(p.id, {
             type: p.type as NodeType,
-            present: p.present ?? true,
+            required: p.required ?? true,
         });
     });
 
@@ -611,11 +611,11 @@ function buildAxis(ja: JsonAxis, errors: string[], path: string): AxisConfig {
     }
     if (errors.length > 0 && typeof ja.node !== "object") {
         // can't build — return a placeholder that won't be used
-        return axisConfig(busNode(0, { present: false }), 1);
+        return axisConfig(busNode(0, { required: false }), 1);
     }
     const node: BusNode = busNode(ja.node.id, {
         type: (ja.node.type ?? NodeType.STEPPER) as NodeType,
-        present: ja.node.present ?? true,
+        required: ja.node.required ?? true,
     });
     const homing = buildHoming(ja.homing, errors, path);
     const probe = buildProbe(ja.probe, errors, path);
@@ -669,7 +669,7 @@ function buildProbe(
         node: busNode(jp.node.id, {
             // The switch is on the vacuum; probe_map checks the type in the ENGAGE ack.
             type: (jp.node.type ?? NodeType.VACUUM) as NodeType,
-            present: jp.node.present ?? true,
+            required: jp.node.required ?? true,
         }),
         switchXMm: num("switchXMm"),
         switchYMm: num("switchYMm"),

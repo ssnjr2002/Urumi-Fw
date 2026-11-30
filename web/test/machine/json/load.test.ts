@@ -172,7 +172,7 @@ describe("load: optional defaults", () => {
         const ok = loadConfig(JSON.stringify(json));
         expect(ok.ok && ok.config.machine.heads[0]!.a.unlockRange).toBe(0.5);
 
-        json.machine.heads[0].a.node.present = false;
+        json.machine.heads[0].a.node.required = false;
         expect(loadConfig(JSON.stringify(json)).ok).toBe(true);
 
         const head = JSON.parse(TEST_MACHINE);
@@ -392,19 +392,19 @@ describe("load: dual-head + laser", () => {
 // ── peripherals ───────────────────────────────────────────────────────────────
 
 describe("load: peripherals", () => {
-    it("parses peripherals with type and present defaults", () => {
+    it("parses peripherals with type and required defaults", () => {
         const json = JSON.parse(TEST_MACHINE);
         json.machine.peripherals = [
             { "id": 5, "type": 0x03 },
-            { "id": 6, "type": 0x02, "present": false }
+            { "id": 6, "type": 0x02, "required": false }
         ];
         const r = parseConfig(JSON.stringify(json));
         if (!r.ok) throw new Error("expected ok");
         expect(r.config.machine.peripherals).toHaveLength(2);
         expect(r.config.machine.peripherals[0]!.id).toBe(5);
         expect(r.config.machine.peripherals[0]!.type).toBe(0x03);
-        expect(r.config.machine.peripherals[0]!.present).toBe(true); // default
-        expect(r.config.machine.peripherals[1]!.present).toBe(false);
+        expect(r.config.machine.peripherals[0]!.required).toBe(true); // default
+        expect(r.config.machine.peripherals[1]!.required).toBe(false);
     });
 
     // type has NO default. Defaulting it to STEPPER was wrong twice over: a

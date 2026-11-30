@@ -244,7 +244,7 @@ bool cmdBusExclude(const char* args) {
 
 // ── axes_map [<x> <y> <z> <a>] — the axis request ────────────────────────────
 // No-arg: read back the request ('-' = no axis, '?n' = pending). Every named
-// id must be an axis node the config marks present and answer as a stepper
+// id must be an axis node that is included and answer as a stepper
 // (axes_map.h's axesMapApply); the request is then applied as a slot_map of the
 // same ids. A partial map is accepted as asked for. Refused without a config.
 // Valid IDLE/PAUSED/ALARM.

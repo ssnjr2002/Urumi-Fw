@@ -52,5 +52,6 @@ bool     busDegraded(void);
 uint16_t busDown(void);
 uint16_t busExcluded(void);
 uint16_t busIncluded(void);
+inline bool busIncludes(uint8_t id) { return id < 16 && (busIncluded() >> id) & 1u; }
 uint16_t busTouched(void);
 BusDown  busDownReason(uint8_t n);

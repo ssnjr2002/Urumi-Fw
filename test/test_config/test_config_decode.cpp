@@ -39,7 +39,7 @@ TEST_CASE("good blob decodes to the test machine") {
     CHECK(c.peripherals[0].type == CFG_NODE_KNIFE_OSC);
 
     CHECK(c.x.node.id == 1);
-    CHECK(c.x.node.present);
+    CHECK(c.x.node.required);
     CHECK(c.x.stepsPerUnit == doctest::Approx(160));
     CHECK(c.x.invertDir);
     CHECK(c.x.softLimits);
@@ -200,7 +200,7 @@ TEST_CASE("an A off the bus takes its unlockRange with it") {
     c.heads[0].a.unlockRange = 0.5f;
     CHECK(configUnlockRange(c.heads[0]) == doctest::Approx(0.5));
 
-    c.heads[0].a.node.present = false;
+    c.heads[0].a.node.required = false;
     CHECK(configValidate(c) == CFG_DEC_OK);
     CHECK(configUnlockRange(c.heads[0]) == 0);
 
@@ -275,7 +275,7 @@ TEST_CASE("an absent node maps to none") {
     std::vector<uint8_t> b = readBlob("good.msgpack");
     MachineCfg c;
     REQUIRE(configDecode(b.data(), b.size(), &c) == CFG_DEC_OK);
-    c.heads[0].a.node.present = false;
+    c.heads[0].a.node.required = false;
     uint8_t map[4];
     configSlotMap(c, 0, 0xFF, map);
     CHECK(map[3] == 0xFF);
@@ -303,7 +303,7 @@ TEST_CASE("each bad blob is rejected for its own reason") {
         {"tools",          "tools"}, {"tool_chambers", "tools"},
         {"tool_period",    "tools"}, {"no_period", "missing"},
         {"tool_a_offset",  "tools"}, {"tool_blade_offset", "tools"},
-        {"power",          "power"}, {"power_absent", "power"},
+        {"power",          "power"},
         {"power_duty",     "power"}, {"no_power_settle", "missing"},
 #ifndef ACCEPT_LASER_AS_POWER_TOOL
         {"power_laser",    "power"},

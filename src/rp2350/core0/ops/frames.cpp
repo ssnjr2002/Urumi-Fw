@@ -9,6 +9,7 @@
 #include "tools.h"
 #include "../config/machine_cfg.h"
 #include "../../ipc/shared_state.h"
+#include "bus.h"
 #include "../../ipc/core1_rpc.h"
 
 static uint8_t selected = FRAMES_NONE;
@@ -98,7 +99,7 @@ static uint8_t headOwning(uint8_t k, uint8_t node) {
     const MachineCfg& c = machineCfg();
     for (uint8_t h = 0; h < c.headCount; h++) {
         const CfgNode& n = k == SLOT_Z ? c.heads[h].z.node : c.heads[h].a.node;
-        if (n.present && n.id == node) return h;
+        if (busIncludes(n.id) && n.id == node) return h;
     }
     return FRAMES_NONE;
 }

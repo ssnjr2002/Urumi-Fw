@@ -92,7 +92,6 @@ const BAD: readonly { name: string; host: boolean; mutate: Mutate; v?: number }[
     { name: "overcut", host: true, mutate: (c) => (c.machine.maxOvercut = -1) },
     { name: "feed", host: true, mutate: (c) => (c.machine.feed.cutFallback = 0.5) },
     { name: "power", host: true, mutate: (c) => (c.toolProfiles.knife.power.node.id = 5) },
-    { name: "power_absent", host: true, mutate: (c) => (c.machine.peripherals[0].present = false) },
     { name: "power_laser", host: false, mutate: (c) => (c.toolProfiles.knife.power.node = { id: c.machine.heads[0].z.node.id, type: 1 }, c.machine.laser = { node: c.machine.heads[0].z.node.id }) },
     { name: "power_duty", host: true, mutate: (c) => (c.toolProfiles.knife.power.dutyLimits.minOnS = 30) },
     { name: "no_power_settle", host: false, mutate: (c) => delete c.toolProfiles.knife.power.settleS },

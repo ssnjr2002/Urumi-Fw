@@ -12,7 +12,7 @@ const char* layerBadField(const LayerHdr& l) {
 
 bool layerHeadFits(const MachineCfg& c, const CfgTool& t, uint8_t head) {
     if (head >= c.headCount) return false;
-    return !(t.tangential || t.chamberCount > 0) || c.heads[head].a.node.present;
+    return !(t.tangential || t.chamberCount > 0) || c.heads[head].a.node.required;
 }
 
 OriginRange layerOrigins(float lo, float hi, float bmin, float bmax, float d, float blade) {

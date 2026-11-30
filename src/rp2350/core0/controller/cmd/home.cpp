@@ -14,6 +14,7 @@
 #include "../../ops/homing.h"
 #include "../../ops/position.h"
 #include "../../ops/machine.h"
+#include "../../ops/bus.h"
 #include "../../../ipc/shared_state.h"
 
 static void homeRun(const uint8_t* nodes, uint8_t n, bool only) {
@@ -73,7 +74,7 @@ static bool homeXY(const char* args) {
     uint8_t n = 0;
     const CfgAxis* both[2] = { &cfg.x, &cfg.y };
     for (const CfgAxis* a : both)
-        if (a->node.present && homeable(a)) nodes[n++] = a->node.id;
+        if (busIncludes(a->node.id) && homeable(a)) nodes[n++] = a->node.id;
     if (n == 0) { Serial.println("err usage"); return true; }
     homeRun(nodes, n, false);
     return true;
@@ -89,7 +90,7 @@ static bool homeHead(const char* args) {
     uint8_t n = 0;
     const CfgAxis* both[2] = { &cfg.heads[h].z, &cfg.heads[h].a };
     for (const CfgAxis* a : both)
-        if (a->node.present && homeable(a)) nodes[n++] = a->node.id;
+        if (busIncludes(a->node.id) && homeable(a)) nodes[n++] = a->node.id;
     if (n == 0) { Serial.println("err usage"); return true; }
     homeRun(nodes, n, true);
     return true;

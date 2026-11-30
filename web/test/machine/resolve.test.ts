@@ -23,7 +23,7 @@ function machine(opts?: {
     yPresent?: boolean;
     zPresent?: boolean;
     aPresent?: boolean;
-    peripherals?: { type: NodeType; present: boolean }[];
+    peripherals?: { type: NodeType; required: boolean }[];
 }): MachineConfig {
     const {
         xPresent = true,
@@ -33,16 +33,16 @@ function machine(opts?: {
         peripherals = [],
     } = opts ?? {};
     const head = toolHead(
-        axisConfig(busNode(3, { present: zPresent }), 1200),
-        axisConfig(busNode(4, { present: aPresent }), 51.667, { rotary: true }),
+        axisConfig(busNode(3, { required: zPresent }), 1200),
+        axisConfig(busNode(4, { required: aPresent }), 51.667, { rotary: true }),
     );
     return machineConfig(
-        axisConfig(busNode(1, { present: xPresent }), 160),
-        axisConfig(busNode(2, { present: yPresent }), 160),
+        axisConfig(busNode(1, { required: xPresent }), 160),
+        axisConfig(busNode(2, { required: yPresent }), 160),
         [head],
         {
             peripherals: peripherals.map((p, i) =>
-                busNode(10 + i, { type: p.type, present: p.present }),
+                busNode(10 + i, { type: p.type, required: p.required }),
             ),
         },
     );
@@ -82,7 +82,7 @@ describe("requiredAxes", () => {
 });
 
 describe("canRunTool (node presence, not mount)", () => {
-    it("pen runs on a bus with only X/Y/Z present", () => {
+    it("pen runs on a bus with only X/Y/Z required", () => {
         const [ok, reason] = canRunTool(machine({ aPresent: false }), PEN);
         expect(ok).toBe(true);
         expect(reason).toBe("");
@@ -100,7 +100,7 @@ describe("canRunTool (node presence, not mount)", () => {
         expect(reason).toContain("A axis node");
     });
 
-    it("fails when X node is not present", () => {
+    it("fails when X node is not required", () => {
         const [ok, reason] = canRunTool(machine({ xPresent: false }), PEN);
         expect(ok).toBe(false);
         expect(reason).toContain("X axis node");
@@ -112,17 +112,17 @@ describe("canRunTool (node presence, not mount)", () => {
         expect(reason).toContain("Z axis node");
     });
 
-    it("requires a present peripheral for each required type", () => {
+    it("requires a required peripheral for each required type", () => {
         const suction = toolProfile("suction", {
             toolType: ToolType.PEN,
             requiredPeripheralTypes: [NodeType.VACUUM],
         });
         expect(canRunTool(machine({ peripherals: [] }), suction)[0]).toBe(false);
         expect(
-            canRunTool(machine({ peripherals: [{ type: NodeType.VACUUM, present: false }] }), suction)[0],
+            canRunTool(machine({ peripherals: [{ type: NodeType.VACUUM, required: false }] }), suction)[0],
         ).toBe(false);
         expect(
-            canRunTool(machine({ peripherals: [{ type: NodeType.VACUUM, present: true }] }), suction)[0],
+            canRunTool(machine({ peripherals: [{ type: NodeType.VACUUM, required: true }] }), suction)[0],
         ).toBe(true);
     });
 

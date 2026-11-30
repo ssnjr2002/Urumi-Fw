@@ -95,12 +95,12 @@ describe("fill-at-load", () => {
                 feed: DEFAULTS.machine.feed,
                 slew: DEFAULTS.machine.slew,
                 x: {
-                    node: { id: 1, type: 1, present: true },
+                    node: { id: 1, type: 1, required: true },
                     stepsPerUnit: 160,
                     ...DEFAULTS.axis,
                 },
                 y: {
-                    node: { id: 2, type: 1, present: true },
+                    node: { id: 2, type: 1, required: true },
                     stepsPerUnit: 160,
                     ...DEFAULTS.axis,
                 },

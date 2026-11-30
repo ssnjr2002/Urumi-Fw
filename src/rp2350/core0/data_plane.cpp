@@ -256,7 +256,7 @@ static void acceptJobHdr() {
     // Placement parks every Z and points with the laser.
     for (uint8_t h = 0; h < c.headCount; h++) {
         const CfgNode& z = c.heads[h].z.node;
-        if (z.present && !originValid(z.id)) { sendNack(MSEG_NACK_NOT_HOMED, "head %u z", h); return; }
+        if (busIncludes(z.id) && !originValid(z.id)) { sendNack(MSEG_NACK_NOT_HOMED, "head %u z", h); return; }
     }
     if (c.laser.node) {
         const uint16_t bit = 1u << c.laser.node;
@@ -330,7 +330,7 @@ static const char* powerUnavailable(const CfgPower& p) {
 }
 
 // Refuse tool `t` on `head` with TOOL_UNAVAILABLE if it can't run there; true
-// if refused. In preflight the tool's power node is checked too.
+// if refused, including when its power node is down or excluded.
 static bool nackHeadFit(const MachineCfg& c, const CfgTool& t, uint8_t head, bool pre) {
     if (head >= c.headCount) {
         if (pre) preflightFail(MSEG_NACK_TOOL_UNAVAILABLE, "head %u none", head);
@@ -342,11 +342,10 @@ static bool nackHeadFit(const MachineCfg& c, const CfgTool& t, uint8_t head, boo
         else     sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u no_a", head);
         return true;
     }
-    if (pre) {
-        if (const char* why = powerUnavailable(t.power)) {
-            preflightFail(MSEG_NACK_TOOL_UNAVAILABLE, "power node %u %s", t.power.node.id, why);
-            return true;
-        }
+    if (const char* why = powerUnavailable(t.power)) {
+        if (pre) preflightFail(MSEG_NACK_TOOL_UNAVAILABLE, "power node %u %s", t.power.node.id, why);
+        else     sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "power node %u %s", t.power.node.id, why);
+        return true;
     }
     return false;
 }
@@ -362,7 +361,7 @@ static void preflightTool(uint8_t id, uint8_t head, const float* box) {
     if (nackHeadFit(c, *t, head, true)) return;
     // A tool change turns an `unlockRange` head's A to 0; these tools cut with A.
     const CfgHead& hd = c.heads[head];
-    if (hd.a.node.present && !originValid(hd.a.node.id) &&
+    if (busIncludes(hd.a.node.id) && !originValid(hd.a.node.id) &&
         (configUnlockRange(hd) > 0 || t->tangential || t->chamberCount > 0)) {
         preflightFail(MSEG_NACK_NOT_HOMED, "head %u a", head);
         return;

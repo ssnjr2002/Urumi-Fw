@@ -70,7 +70,7 @@ const MACHINE_STATE_VALUES = Object.values(MachineState) as readonly number[];
  * cleared by `unstop`. ALARM at rest means the mask is non-zero.
  */
 export const Fault = {
-    /** Held: the boot sweep left a node mute that is not excluded. */
+    /** Held: a required or used node is down and not excluded. */
     BUS: 0x0001,
     /** Held: no usable config (get `cfgerr=` says why). */
     CONFIG: 0x0002,

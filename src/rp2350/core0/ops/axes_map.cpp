@@ -9,6 +9,7 @@
 #include "position.h"
 #include "frames.h"
 #include "../config/machine_cfg.h"
+#include "bus.h"
 #include "../../ipc/core1_rpc.h"
 
 // What checkPending found wrong, worst first.
@@ -121,11 +122,11 @@ bool axisNodeInConfig(uint8_t node) {
     const MachineCfg& c = machineCfg();
     const CfgAxis* axes[2] = { &c.x, &c.y };
     for (const CfgAxis* a : axes)
-        if (a->node.present && a->node.id == node) return true;
+        if (busIncludes(a->node.id) && a->node.id == node) return true;
     for (uint8_t h = 0; h < c.headCount; h++) {
         const CfgHead& hd = c.heads[h];
-        if (hd.z.node.present && hd.z.node.id == node) return true;
-        if (hd.a.node.present && hd.a.node.id == node) return true;
+        if (busIncludes(hd.z.node.id) && hd.z.node.id == node) return true;
+        if (busIncludes(hd.a.node.id) && hd.a.node.id == node) return true;
     }
     return false;
 }

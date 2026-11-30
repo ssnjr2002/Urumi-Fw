@@ -62,7 +62,7 @@ export function resolvedAxesDefault(machine: MachineConfig): ResolvedAxes {
 
 /**
  * Head indices whose fixture accepts `tool` and whose Z and A nodes the tool
- * needs are present, in machine order. A head off the bus takes nothing.
+ * needs are required, in machine order. A head off the bus takes nothing.
  *
  * Empty means no head can hold it — a config-level impossibility worth naming
  * at the boundary, not a scheduling failure to work around.
@@ -73,7 +73,7 @@ export function headsAccepting(machine: MachineConfig, tool: ToolType): number[]
     const out: number[] = [];
     machine.heads.forEach((h, i) => {
         if (!h.accepts.includes(tool)) return;
-        if ((req.z && !h.z.node.present) || (req.a && !h.a.node.present)) return;
+        if ((req.z && !h.z.node.required) || (req.a && !h.a.node.required)) return;
         out.push(i);
     });
     return out;
@@ -154,13 +154,13 @@ export function requiredAxes(profile: ToolProfile): { readonly z: boolean; reado
  * (ok, reason) — is `profile` PHYSICALLY runnable on this machine's bus? The
  * bake-time feasibility gate. NOT a mount check (which tool is screwed in is
  * runtime state); this asks whether the nodes the tool needs are wired up
- * (`present`) on the bus:
+ * (`required`) on the bus:
  *   - X and Y axis nodes (always),
  *   - a Z node on some head,
  *   - an A node on some head (if the tool steers A),
- *   - a present peripheral for each requiredPeripheralTypes entry.
+ *   - a required peripheral for each requiredPeripheralTypes entry.
  *
- * `present` means attached/wired, not alive — no ping is issued. reason lists
+ * `required` means attached/wired, not alive — no ping is issued. reason lists
  * the missing nodes when ok is false.
  */
 export function canRunTool(
@@ -169,15 +169,15 @@ export function canRunTool(
 ): readonly [boolean, string] {
     const missing: string[] = [];
 
-    if (!machine.x.node.present) missing.push("X axis node");
-    if (!machine.y.node.present) missing.push("Y axis node");
+    if (!machine.x.node.required) missing.push("X axis node");
+    if (!machine.y.node.required) missing.push("Y axis node");
 
     const req = requiredAxes(profile);
-    if (req.z && !machine.heads.some((h) => h.z.node.present)) missing.push("Z axis node");
-    if (req.a && !machine.heads.some((h) => h.a.node.present)) missing.push("A axis node");
+    if (req.z && !machine.heads.some((h) => h.z.node.required)) missing.push("Z axis node");
+    if (req.a && !machine.heads.some((h) => h.a.node.required)) missing.push("A axis node");
 
     for (const type of profile.requiredPeripheralTypes) {
-        if (!machine.peripherals.some((p) => p.present && p.type === type)) {
+        if (!machine.peripherals.some((p) => p.required && p.type === type)) {
             missing.push(`peripheral type 0x${type.toString(16).padStart(2, "0")}`);
         }
     }

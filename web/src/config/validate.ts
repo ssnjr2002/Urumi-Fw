@@ -175,7 +175,7 @@ const runtimeFieldsPlaced: Rule = (config) => runtimeMisplaced(config).map((m) =
 /**
  * A head accepting a tool whose Z or A node is absent: the head is off the bus,
  * or wired without that axis. A warning: headsAccepting leaves such a head out,
- * so no work is planned onto it until the node is present again.
+ * so no work is planned onto it until the node is required again.
  */
 const headsHaveAxesForAccepted: Rule = ({ machine }) =>
     machine.heads.flatMap((h, i) =>
@@ -184,13 +184,13 @@ const headsHaveAxesForAccepted: Rule = ({ machine }) =>
             if (!p) return [];
             const req = requiredAxes(p);
             return [
-                ...(req.a && !h.a.node.present
+                ...(req.a && !h.a.node.required
                     ? [warn(`machine.heads[${i}]: accepts '${p.name}', which steers A, ` +
-                            "but that head's A node is not present; it takes none until it is")]
+                            "but that head's A node is not required; it takes none until it is")]
                     : []),
-                ...(req.z && !h.z.node.present
+                ...(req.z && !h.z.node.required
                     ? [warn(`machine.heads[${i}]: accepts '${p.name}', which needs Z, ` +
-                            "but that head's Z node is not present; it takes none until it is")]
+                            "but that head's Z node is not required; it takes none until it is")]
                     : []),
             ];
         }),
@@ -216,8 +216,8 @@ const headsAcceptSomething: Rule = ({ machine }) =>
     );
 
 /**
- * A power block names a node that can switch the tool: a present KNIFE_OSC
- * peripheral, or the laser's STEPPER node (a bench stand-in; only a controller
+ * A power block names a node that can switch the tool: a KNIFE_OSC peripheral
+ *, or the laser's STEPPER node (a bench stand-in; only a controller
  * built with ACCEPT_LASER_AS_POWER_TOOL accepts it). Duty limits come as a
  * set; load.ts fills a missing number with 0, so a partial block is named here.
  *
@@ -232,11 +232,11 @@ const powerCoherent: Rule = (config) =>
         const m = config.machine;
         const { id, type } = pw.node;
         const knife = type === NodeType.KNIFE_OSC &&
-            m.peripherals.some((n) => n.id === id && n.present && n.type === type);
+            m.peripherals.some((n) => n.id === id && n.type === type);
         const laser = type === NodeType.STEPPER && id === m.laser?.node;
         if (!knife && !laser) {
             out.push(error(
-                `${p}.node: {id: ${id}, type: ${type}} is not a present KNIFE_OSC ` +
+                `${p}.node: {id: ${id}, type: ${type}} is not a KNIFE_OSC ` +
                 "peripheral or the laser's STEPPER node",
             ));
         }

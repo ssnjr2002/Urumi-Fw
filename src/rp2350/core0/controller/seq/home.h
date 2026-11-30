@@ -29,7 +29,7 @@ const char* homeStart(const uint8_t* nodes, uint8_t n, bool only);
 // origin. Returns as homeStart; nullptr with nothing to do.
 const char* recoveryStart(void);
 
-// The config's axes, in order X, Y, then each head's Z and A, present nodes
+// The config's axes, in order X, Y, then each head's Z and A, included nodes
 // only; returns how many (at most HOME_AXES_MAX).
 #define HOME_AXES_MAX (2 + 2 * CFG_MAX_HEADS)
 uint8_t homeAxes(const CfgAxis** out);

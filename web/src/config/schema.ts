@@ -21,6 +21,8 @@ export const NodeType = {
     STEPPER: 0x01,
     VACUUM: 0x02,
     KNIFE_OSC: 0x03,
+    /** Any node, in its bootloader (GET_TYPE's answer only). */
+    BOOT: 0x04,
 } as const;
 
 export type NodeType = (typeof NodeType)[keyof typeof NodeType];
@@ -29,20 +31,20 @@ export type NodeType = (typeof NodeType)[keyof typeof NodeType];
  * One node on the RS485 bus, always declared by what uses it: an axis or a
  * `peripherals[]` entry. There is no top-level node list.
  *
- * `present` is wiring, not liveness: false means designed in but not fitted.
- * Whether a present node answers is found on the bus, not here.
+ * `required`: the controller raises `Fault.BUS` while this node is down and
+ * not excluded. Whether a node is usable is found on the bus, not here.
  */
 export interface BusNode {
     readonly id: number;
     readonly type: NodeType;
-    readonly present: boolean;
+    readonly required: boolean;
 }
 
 export function busNode(
     id: number,
     overrides?: Partial<Omit<BusNode, "id">>,
 ): BusNode {
-    return { id, type: NodeType.STEPPER, present: true, ...overrides };
+    return { id, type: NodeType.STEPPER, required: true, ...overrides };
 }
 
 // ── operation target (feed/accel) ─────────────────────────────────────────────
@@ -253,7 +255,7 @@ export interface DutyLimits {
 /** A powered tool, switched on before each plunge and off after each lift. */
 export interface ToolPower {
     /**
-     * The node that switches it: a present KNIFE_OSC peripheral, or the
+     * The node that switches it: a KNIFE_OSC peripheral, or the
      * laser's STEPPER node (accepted only by a controller built with
      * ACCEPT_LASER_AS_POWER_TOOL, for bench tests).
      */
