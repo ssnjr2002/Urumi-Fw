@@ -32,7 +32,7 @@ Numbers marked ~ are estimates; branch 1 measures them.
 | bootloader | the program in the boot section; runs first after every reset |
 | application | the node firmware, after the boot section |
 | identity | the node id, compiled into the bootloader at a fixed address at the end of the boot section; written over UPDI only |
-| record | the last application page: length, folded CRC-32, magic |
+| trailer | the last application page: length, folded CRC-32, magic |
 | folded CRC | `CRC32(identity ‖ start address ‖ image)` |
 | bootloader mode | the node is in its bootloader, answering the bus |
 | board facts | how a board is wired (driver, limit or Hall, polarity, laser, crystal) and whether its console is on: build flags of its `nodeN` env |
@@ -73,9 +73,9 @@ After every reset the bootloader stays in bootloader mode until the controller
 sends `CMD_BOOT_RUN`. It never jumps on its own, so nothing has to survive a
 reset to keep it there: no magic word, no reserved RAM.
 
-* **`CMD_BOOT_RUN`** checks the record and the folded CRC. Sent to one node,
+* **`CMD_BOOT_RUN`** checks the trailer and the folded CRC. Sent to one node,
   it acks, waits until the ack has left the USART and DE is released, then
-  jumps; with no valid record or a failed CRC it NAKs and stays. Broadcast,
+  jumps; with no valid trailer or a failed CRC it NAKs and stays. Broadcast,
   it gets no reply.
 * **The ack means "image valid, jumping",** not "running": the first ping the
   application answers confirms that. The application answers within
@@ -112,14 +112,14 @@ tells the host which program is answering.
 | Command | Does |
 | --- | --- |
 | `CMD_ENTER_BOOT` | application side: ack, then software reset |
-| `CMD_BOOT_INFO` | identity, bootloader version, record status, application CRC |
-| `CMD_BOOT_ERASE` | wipes the record first, then the application pages |
-| `CMD_BOOT_WRITE addr, data` | writes a chunk; refuses addresses outside the application |
-| `CMD_BOOT_COMMIT length, crc` | computes the folded CRC over flash; writes the record only on a match |
+| `CMD_BOOT_INFO` | identity, bootloader version, trailer status, application CRC |
+| `CMD_BOOT_INVALIDATE` | wipes the trailer, so `RUN` refuses until the next `COMMIT` |
+| `CMD_BOOT_WRITE addr, data` | buffers a chunk; on a page's last chunk erases and writes the page, then acks; refuses addresses outside the application |
+| `CMD_BOOT_COMMIT length, crc` | computes the folded CRC over flash; writes the trailer only on a match |
 | `CMD_BOOT_READ addr, n` | reads a chunk back |
-| `CMD_BOOT_RUN` | acks and jumps if the record and CRC are valid, else NAKs; broadcast allowed |
+| `CMD_BOOT_RUN` | acks and jumps if the trailer and CRC are valid, else NAKs; broadcast allowed |
 
-Command ranges (`system/bus.md` changes to match; no command moves):
+Command ranges (`system/bus.md` changes to match):
 
 | Range | Honoured by |
 | --- | --- |
@@ -129,7 +129,10 @@ Command ranges (`system/bus.md` changes to match; no command moves):
 | 0x90–0xFE | reserved |
 
 `CMD_GET_POS` (0x03), stepper-only inside the generic range, duplicates
-`CMD_NODE_STATUS`; branch 3 removes it.
+`CMD_NODE_STATUS`; branch 3 removes it. Two core commands sit in the type
+range and move: `CMD_NODE_STATUS` 0x22 → 0x03, `CMD_DATUM_SET` 0x23 → 0x0A.
+Both sides take them from `common.h`, and the host doesn't send them; the
+Pico and the nodes are flashed together in this branch anyway.
 
 `len` is one byte, so `WRITE` and `READ` move chunks of up to ~240 bytes, not
 whole 512-byte pages; the bootloader buffers a page.
@@ -180,24 +183,29 @@ A write is bound by the node's flash, ~4 s per 128 KB; a read by the bus,
 
 ### Identity
 
-One byte at `0x07F0`, the end of the boot section with `BOOTSIZE` 4, compiled
+One byte at `0x0BF0`, the end of the boot section with `BOOTSIZE` 6, compiled
 in from `BOOT_NODE_ID`. `0xFF` means no identity: erased flash reads it, an
 unprovisioned `node_boot` defaults to it, and it is the broadcast address,
 never a node's. No magic or check copy: nothing but UPDI writes the boot
 section, and `CMD_BOOT_INFO` carries the bootloader's version.
 
-With no identity the node stays off the bus: the bootloader refuses `RUN`,
-broadcast included, and an application that reads `0xFF` ignores the bus. Its
-console still answers.
+With no identity the node answers nothing, on the bus or its console: it
+matches only broadcasts, which are never answered. The bootloader refuses
+`RUN`, broadcast included, and an application that reads `0xFF` leaves the bus
+USART off. A silent node is checked over UPDI, which also fixes it.
 
 ### Consoles
 
 Both consoles, the application's (`src/node/debug_console.cpp`) and the
 bootloader's, carry binary frames over 8N1 on USART1: the bus frame,
 `[id][cmd][len][payload][crc8]`, with no 9th bit. Each is a second front end to
-its program's command handler, with the bus's CRC check; the frame code is
-shared in `include/`. `scripts/node_console.py` converts between what you type
-and frames, so a plain serial terminal no longer drives a node. On the bench
+its program's command handler, with the bus's CRC check and id filter: a
+frame for another id is ignored, and a broadcast is never answered. The frame
+code is shared in `include/`. `scripts/node_console.py` converts between what you type
+and frames, so a plain serial terminal no longer drives a node. A console
+frame ends at its length; a gap of 5 ms with no byte drops a partial one, so a
+lost byte costs one frame. The bus keeps its 9th-bit framing, with no
+timeout. On the bench
 it plays the controller: it sends `RUN`, and reads and flashes a node with no
 Pico.
 
@@ -221,11 +229,11 @@ with the console on, USART1 on PC0 and PC1.
 ### Envs
 
 ```ini
-[node_boot_base]   ; bare metal, toolchain-atmelavr, OSCHF 24 MHz, BOOTSIZE 4
+[node_boot_base]   ; bare metal, toolchain-atmelavr, OSCHF 24 MHz, BOOTSIZE 6
 [env:node_boot]       ; extends node_boot_base
 [env:node_boot_dbg]   ; extends node_boot_base, -DBOOT_DEBUG_CONSOLE
 
-[node_app]         ; avr128db_base, linked at 0x800, upload_bootloader.py
+[node_app]         ; avr128db_base, linked at 0xC00, upload_bootloader.py
 [app_stepper]      ; node_app + stepper sources and NODE_TYPE (likewise
 [app_vacuum]       ;   vacuum, knife); replaces today's type_* mixins
 [app_knife]
@@ -233,6 +241,8 @@ with the console on, USART1 on PC0 and PC1.
 [env:all_nodes]    ; AVR env, upload_protocol = custom: flashes every node
 ```
 
+* **`node_app` sets `board_fuses.bootsize = 6` and `codesize = 0`,** so a
+  fuse write from any node env keeps the boot section.
 * **`nodeN` inherits its sources** from `app_<type>` and adds only board
   facts to `build_flags`. `extends` replaces a key, so each layer pastes its
   parent's value with `${…}`.
@@ -413,7 +423,8 @@ applications linked after the boot section. The identity moves into the boot
 section: `NODE_ID` leaves the application build, which reads the id from the
 bootloader's fixed address. `node_boot`, `node_boot_dbg` and Upload Bootloader
 arrive. `CMD_GET_POS` goes, in a commit of its own: its handler, its line in
-`common.h` and `node_console.py`'s `getpos`; nothing else sends it. Tested from the PC through
+`common.h` and `node_console.py`'s `getpos`; nothing else sends it.
+`CMD_NODE_STATUS` and `CMD_DATUM_SET` move into the generic range. Tested from the PC through
 `scripts/node_console.py`, which learns to run, read and flash a node, before
 the Pico can relay.
 
@@ -422,6 +433,44 @@ the Pico can relay.
 `src/node/`, `scripts/node_console.py`.
 **Docs:** `system/nodes.md`, `system/bus.md`, `system/firmware-build.md`,
 `reference/commands.md`, `reference/packets.md`.
+
+**Vocabulary** (settled in Read):
+
+| Name | Value | Payload | Reply |
+| --- | --- | --- | --- |
+| `CMD_ENTER_BOOT` | 0x80 | none | ack, then reset |
+| `CMD_BOOT_INFO` | 0x81 | none | `[id][boot version][trailer ok][length u32][crc u32]` |
+| `CMD_BOOT_INVALIDATE` | 0x82 | none | ack |
+| `CMD_BOOT_WRITE` | 0x83 | `[addr u32][data…]` | ack |
+| `CMD_BOOT_COMMIT` | 0x84 | `[length u32][crc u32]` | ack, or NAK |
+| `CMD_BOOT_READ` | 0x85 | `[addr u32][n]` | `[addr u32][data…]` |
+| `CMD_BOOT_RUN` | 0x86 | none | ack then jump, or NAK |
+
+* **Multi-byte fields** are big-endian, as elsewhere on the bus.
+* **No blanket erase:** one page erase and write is ~15 ms, inside the
+  20 ms reply timeout; erasing the whole application is not. A resent page is
+  erased and written again.
+* **NAK reasons:** `NAK_IN_BOOTLOADER` 0x07 (an application command in the
+  bootloader); `NAK_BOOT_BAD_CRC` 0x08 (`COMMIT` mismatch);
+  `NAK_BOOT_NO_IMAGE` 0x09 (`RUN` without a valid trailer and CRC);
+  `NAK_BOOT_NO_IDENTITY` 0x0A (`RUN` with identity 0xFF, seen only on the
+  console). An address outside the application is `NAK_BAD_ARG`.
+* **`NODE_TYPE_BOOT`** 0x04: `CMD_GET_TYPE` in bootloader mode.
+* **`include/boot_layout.h`:** `BOOT_ID_ADDR` 0x0BF0, `BOOT_ID_NONE` 0xFF,
+  `APP_START` 0x0C00, `FLASH_PAGE_SIZE` 512, `APP_TRAILER_ADDR` 0x1FE00 (the
+  last page). Trailer: `[magic u32][length u32][crc u32]`.
+* **`g_nodeId`:** the application's id, read from `BOOT_ID_ADDR` in
+  `setup()` before interrupts; the bus filter and replies use it, and the
+  `NODE_ID` macro goes.
+* **`include/console_frame.h`:** the console parser, shared by both
+  programs: a state struct and `console_frame_byte()`, which returns a frame
+  once its length and CRC check. The bus framer stays in each RX ISR.
+* **`node_console.py` commands** are the `CMD_` names in lower case without
+  the prefix (`node_status`, `boot_invalidate`), read from `common.h`;
+  arguments are positional. Multi-step actions are plain verbs: `flash
+  <image>` (invalidate, write, commit, run) and `backup <file>`.
+* **Backup before an update** is host policy (branch 5): the host reads the
+  image first unless `INFO` shows no valid trailer.
 
 **Status:** not started.
 
@@ -450,7 +499,7 @@ On `NAK_IN_BOOTLOADER`:
 **Type:** feature. **Depends on:** branch 4.
 
 **Purpose:** the update in `urumi-host`: `INFO`, metadata check, optional
-`READ` backup, `ENTER_BOOT`, `ERASE`, `WRITE`…, `COMMIT`, `RUN`, `INFO`.
+`READ` backup, `ENTER_BOOT`, `INVALIDATE`, `WRITE`…, `COMMIT`, `RUN`, `INFO`.
 `nodeN`'s **Upload** goes over the bus, and `all_nodes` arrives.
 
 **Files:** `web/src/` (packets, a new update module), `web/demo` if it gets a
