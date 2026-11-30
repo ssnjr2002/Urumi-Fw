@@ -257,15 +257,17 @@ A command frame is a run of words with the ninth bit 1:
 
 ### Addressing
 
-**Node ids and the bus limit.** A node's id is set in its build (`NODE_ID`).
+**Node ids and the bus limit.** A node's id is one byte in its boot section,
+written with its bootloader (`BOOT_NODE_ID`, [nodes](nodes.md) §3); `0xFF`
+means none, and such a node answers nothing.
 The controller addresses ids 1 to 8 (`BUS_ADDR_MAX`): its masks of nodes are
 16 bits wide, and the sweeps walk every id, each absent one costing a 20 ms
 timeout.
 
 **Broadcast.** A frame to 0xFF (`BUS_ADDR_BROADCAST`) is acted on by every node
 and answered by none: replies would collide. Only an allowlisted command may
-be broadcast (`cmdAllowsBroadcast()`), checked at both ends: disable and
-enable. After a broadcast disable Core 1 clears every node's energised bit;
+be broadcast (`cmdAllowsBroadcast()`), checked at both ends: disable,
+enable, and the bootloader's `CMD_BOOT_RUN`. After a broadcast disable Core 1 clears every node's energised bit;
 after a broadcast enable it changes nothing, since believing a node armed that
 never heard is the dangerous direction.
 
@@ -273,13 +275,42 @@ never heard is the dangerous direction.
 
 | Range | Honoured by | Commands |
 | --- | --- | --- |
-| 0x01–0x1F | every node, in the node's core | ping and pong, enable, disable, type, NAK, receive errors (`CMD_BUS_STATS`), make-safe |
-| 0x10–0x14 | the vacuum and knife types | servos, SSR, knife oscillator and blower, the probe switch |
-| 0x20 up | one type each, so values overlap between types | the stepper's engage, status, laser, datum, legs |
+| 0x01–0x0F | every node, in the node's core | ping and pong, status, enable, disable, type, NAK, receive errors (`CMD_BUS_STATS`), make-safe, datum |
+| 0x10–0x7F | one type each, so values overlap between types | servos, SSR, knife oscillator and blower, the probe switch; the stepper's engage, laser, legs |
+| 0x80–0x8F | the bootloader (`CMD_BOOT_*`), and `CMD_ENTER_BOOT` in the application | below |
+| 0x90–0xFE | reserved | |
 
-Only generic commands may be broadcast: a type-specific value means different
-things to different types. The full list is in `include/common.h`; what each
+Only generic commands and `CMD_BOOT_RUN` may be broadcast: a type-specific
+value means different things to different types. The full list is in `include/common.h`; what each
 does on the node is the `nodes` page's.
+
+### The bootloader's commands
+
+A node in its bootloader answers `CMD_PING`, and `CMD_GET_TYPE` with
+`NODE_TYPE_BOOT`; every other generic or type command gets `NAK_IN_BOOTLOADER`.
+An application answers a `CMD_BOOT_*` with `NAK_UNSUPPORTED`. Multi-byte fields
+are big-endian.
+
+| Command | Payload | Does | Reply |
+| --- | --- | --- | --- |
+| `CMD_ENTER_BOOT` | none | application: resets into the bootloader | ack |
+| `CMD_BOOT_INFO` | none | | `[id][version][image valid][length u32][crc u32]` |
+| `CMD_BOOT_INVALIDATE` | none | wipes the trailer, so `RUN` refuses | ack |
+| `CMD_BOOT_WRITE` | `[addr u32][data…]` | buffers a chunk; the chunk that completes a page erases and writes it | ack, or `NAK_BAD_ARG` |
+| `CMD_BOOT_COMMIT` | `[length u32][crc u32]` | writes the trailer and checks the image against it | ack, or `NAK_BOOT_BAD_CRC` |
+| `CMD_BOOT_READ` | `[addr u32][n]` | reads up to 251 bytes of flash | `[addr u32][data…]` |
+| `CMD_BOOT_RUN` | none | jumps to the application if the image is valid | ack, or `NAK_BOOT_NO_IMAGE` / `NAK_BOOT_NO_IDENTITY` |
+
+* **`WRITE`** takes addresses inside the application only, within one
+  512-byte page and in order within it; a chunk at a page's start restarts
+  that page. A write into a valid image wipes the trailer first. A page
+  erase and write takes about 15 ms, inside the 20 ms answer timeout.
+* **`COMMIT`** computes the CRC-32 over flash: about 6 ms per KB, longer than
+  the 20 ms answer timeout for any real image. It writes out a final partial
+  page first.
+* **The image's CRC** is CRC-32 (IEEE) over the node id, the start address as
+  a little-endian u32, and the image, so an image for one node won't run on
+  another.
 
 ### Answers
 
@@ -336,7 +367,11 @@ only sends what it is asked.
 
 ### Boot
 
-1. **A node** boots disengaged.
+1. **A node** boots in its bootloader, where it answers ping and type and
+   NAKs the rest with `NAK_IN_BOOTLOADER`; it runs its application only on
+   `CMD_BOOT_RUN`. The controller does not send it yet, so the sweep finds
+   such a node refusing; `scripts/node_console.py` can run it. Its
+   application boots disengaged.
 2. **Core 1** starts its port, and after Core 0's first wipe sends an empty
    stream byte so every node's parser starts clean ([cores](cores.md) §3).
 3. **Core 0** sweeps the bus (`busSweep()`): make-safe to every id from 1 to 8.
@@ -442,5 +477,7 @@ bound. The next engage, or a status read, finds it.
 | `src/rp2350/core0/ops/position.*` | the slot table, the fence, the axis views |
 | `src/node/rs485/` | the node's framing, its generic receive interrupt, sending a frame |
 | `src/node/main.cpp`, `dispatch.cpp` | the CRC check, silence, routing, NAK, make-safe |
+| `src/node_boot/` | the bootloader: its bus, the `CMD_BOOT_*` handler |
+| `include/boot_layout.h` | the boot section, the id's address, the trailer |
 | `src/node/types/stepper/stepper.cpp` | the stepper's receive interrupt and engage |
 | `src/node/types/vacuum/probe_slot.h` | the probe's answer |

@@ -30,6 +30,7 @@ There are three build targets, each a stack of the same four layers:
 | Target | Silicon | Arduino core | SDK and libraries | Our source |
 |---|---|---|---|---|
 | Nodes | AVR128DB32 | DxCore | TMCStepper, SPI, Servo | `src/node/` |
+| Node bootloader | AVR128DB32 | none | avr-libc | `src/node_boot/` |
 | Controller | RP2350 (Pico 2) | arduino-pico | Pico SDK, ArduinoJson, LittleFS | `src/rp2350/`, `lib/planner/` |
 | Tests | the host PC | none | doctest, ArduinoJson | `test/`, `lib/planner/`, parts of `src/rp2350/` |
 
@@ -76,6 +77,10 @@ built as 24 MHz sends 921 600 baud as 614 400, and the bus silently garbles.
 The boards run from a crystal (`board_hardware.oscillator = crystal`). Their
 PlatformIO template, `avr128db_base`, assumes 24 MHz; the knife board has a
 16 MHz crystal, so its envs override it.
+
+The node bootloader runs from the internal oscillator at 24 MHz on every
+board, whatever its crystal, and puts the clock back to its reset state
+before it jumps to the application.
 
 When bringing up a new board, check its real clock before trusting the bus.
 The `hello_serial` scratch envs exist for this: they print a banner at
@@ -210,9 +215,10 @@ and ArduinoJson do.
 PlatformIO compiles everything under `src/` by default. This project turns
 that off in every env (`-<*>`) and names what each target compiles:
 
-* `src/node/`: the node firmware. A core that every node compiles, one
+* `src/node/`: the node application. A core that every node compiles, one
   directory per node type under `types/`, and one directory per chip under
   `board/`.
+* `src/node_boot/`: the node bootloader, bare metal, with no Arduino core.
 * `src/rp2350/`: the controller.
 * `lib/planner/`: the motion planner. PlatformIO's library finder compiles a
   `lib/` library into any env whose source includes one of its headers
@@ -220,10 +226,12 @@ that off in every env (`-<*>`) and names what each target compiles:
   it.
 * `src/scratch/`: one-off bench programs, each with its own env.
 
-A node binary is the combination of exactly one node type, one board and one
-node ID. The build picks the type by which `types/` directory it compiles,
+A node application is the combination of exactly one node type and one
+board. The build picks the type by which `types/` directory it compiles, and
 the board by an include path (`-I src/node/board/<chip>`), so that
-`#include "board.h"` finds that chip's header, and the ID by a flag. The link
+`#include "board.h"` finds that chip's header. The node's ID is not in the
+application: it is compiled into the bootloader, which the application reads
+it from. The link
 refuses anything else: the type's hooks have no default, so a build with no
 type fails, and two types define the same hooks and the same receive
 interrupt, so a build with two fails. The nodes page covers the hooks and
@@ -246,6 +254,11 @@ The node sections form a chain, each extending the one before:
 * **`avr128db_base`**, the MCU template: platform, board, clock, upload
   protocol and the board include path. The scratch envs extend it too.
 * **`node_app`**: the sources every node compiles, the console's included.
+  It links the application at `0x0C00`, after the 3 KB boot section
+  (`board_build.text_section_start`), sets the `BOOTSIZE` and `CODESIZE`
+  fuses so a fuse write from any node env keeps the boot section, uploads
+  with `-D` so a UPDI upload doesn't erase the bootloader, and registers
+  Upload Bootloader (`scripts/pio/upload_bootloader.py`).
 * **`app_stepper`, `app_vacuum`, `app_knife`**: each adds its `types/`
   directory and its `NODE_TYPE` flag. The vacuum and knife types also add the
   generic receive interrupt, `rs485/isr_generic.cpp`; the stepper type has
@@ -253,13 +266,21 @@ The node sections form a chain, each extending the one before:
 * **`node1`–`node8`**: one env per physical board, adding its id and its
   board facts.
 
+The bootloader has its own template, `node_boot_base`: bare metal (no
+`framework`), the toolchain package that has the DB's device specs, the
+internal oscillator, `BOOTSIZE` 6, and the id byte linked at `0x0BF0`. Its
+post-script (`scripts/pio/node_boot.py`) links without the C startup, which
+`main.c` replaces. Two envs extend it: `node_boot`, and `node_boot_dbg` with
+its console. They build with no id (`BOOT_NODE_ID` defaults to `0xFF`), to
+check the bootloader and its size; their Upload refuses, since a bootloader
+needs a node's id.
+
 ```ini
 [env:node7]
 extends        = app_vacuum
 custom_node_id = 7
 build_flags    =
     ${app_vacuum.build_flags}
-    -DNODE_ID=${this.custom_node_id}
     -DRS485_USE_XDIR
     -DBOARD_DB32_VACUUM
     -DNODE_HAS_PROBE_REPLY
@@ -271,16 +292,15 @@ add to it. So each layer that adds to `build_src_filter` or `build_flags`
 starts with its parent's value, `${parent.key}`. A node env inherits its
 sources whole and sets only `build_flags`, and the knife node also its clock.
 
-`custom_node_id` is the node's id. `${this.…}` reads the env being built only
-when it is written in that env, so each node env sets `NODE_ID` from it
-itself.
+`custom_node_id` is the node's id. Upload Bootloader compiles it into the
+bootloader; `node_console.py --env` reads it too.
 
 ### Flags
 
 The flags an env sets fall into four groups.
 
-* **Identity:** `NODE_TYPE` (from the type section) and `NODE_ID` (from the
-  env's `custom_node_id`).
+* **Identity:** `NODE_TYPE` (from the type section). The id is the env's
+  `custom_node_id`, which goes into the bootloader, not a flag.
 * **Board facts:** `RS485_USE_XDIR`, `BOARD_DB32_VACUUM`, the driver chip,
   `DRV_MICROSTEPPING`, `LIMIT_ACTIVE_HIGH` (see
   [Board facts that are flags](#board-facts-that-are-flags)).
@@ -301,7 +321,8 @@ board's USB-serial USART, so a PC can drive the node through
 debug env: add the flag to the node's env and upload it, remove it and upload
 again. `node_app` always compiles `debug_console.cpp`, which is empty without
 the flag. The bus works the same either way. The console can't be on with
-`NODE_HAS_SILENCE_TIMEOUT`.
+`NODE_HAS_SILENCE_TIMEOUT`. With the flag, Upload Bootloader puts on
+`node_boot_dbg`, so the bootloader answers on the console too.
 
 ### The controller env
 
@@ -347,6 +368,10 @@ upload settings.
 * `hall_capture` streams hall sensor samples from the A axis's node, for
   working out its index offline.
 
+Scratch envs stay whole-chip: linked at 0 and uploaded with a chip erase,
+which takes the bootloader, the id and the application. Upload Bootloader,
+then Upload, puts the node back.
+
 A scratch env inherits its template's clock. Pointed at a board with a
 different clock, it needs the same `f_cpu` override as that board's envs.
 
@@ -362,6 +387,20 @@ The env decides how: `upload_protocol` (`serialupdi` for the nodes,
 `picotool` for the controller) and `upload_port`. Some envs set `upload_port` to a COM port on the
 machine they were written on; on another machine, override it with
 `--upload-port` or edit the env.
+
+A node needs its bootloader first, once per board:
+
+```bash
+pio run -e <nodeN> -t upload_bootloader
+```
+
+It builds `node_boot` (or `node_boot_dbg`) with the env's `custom_node_id` as
+`BOOT_NODE_ID`, into the env's own build folder, then over UPDI: a chip
+erase, the bootloader, and the env's fuses. The chip erase takes the
+application too. Then Upload puts the application on over UPDI with `-D`;
+`scripts/node_console.py --env <nodeN> flash` writes it through the
+bootloader instead, over the console or the bus. A node runs its application
+only after `CMD_BOOT_RUN` ([nodes](nodes.md) §3).
 
 The controller has a second target for its filesystem:
 
@@ -399,6 +438,10 @@ filesystem alone.
 * **The board by include path, not by flag.** `-I src/node/board/<chip>`
   makes `board.h` mean that chip's header, with no `#if` chains in the
   source. A flag per chip would put every chip's pins in one header.
+* **The node's id in the bootloader, not the application.** The id is
+  written once, over UPDI, with the bootloader, which nothing on the bus can
+  overwrite; the application only reads it. An image committed for one node
+  fails another's CRC check, since the id is folded into it.
 * **The config image built by the web's encoder.** The pre-script calls the
   same encoder the host uses to push a config, so the flashed blob and a
   pushed one can't drift. The cost is that `uploadfs` needs the web package
@@ -408,6 +451,8 @@ filesystem alone.
 
 * `platformio.ini`
 * `scripts/pio/config_image.py`
+* `scripts/pio/upload_bootloader.py`, `node_boot.py`
+* `include/boot_layout.h`
 * `src/rp2350/main.cpp`
 * `src/rp2350/core1/bus/uart_9bit.pio`, `uart_9bit.pio.h`
 * `src/node/board/<chip>/board.h`

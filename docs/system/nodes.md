@@ -12,7 +12,8 @@ Commands, replies, status keys and code names are written as the
 A node is a small AVR on the RS485 bus that runs one axis or one peripheral
 for the controller. It takes command frames addressed to it, answers them,
 and, if it is a stepper, steps on the stream bytes for its slot. Each node
-binary is one board, one node type and one node id, put together at build
+runs two programs: a bootloader in the boot section, which holds the node's
+id, and an application, one board and one node type put together at build
 time ([firmware build](firmware-build.md)).
 
 This page is the node's side of the bus: how a node receives, what each type
@@ -72,11 +73,13 @@ answers a stream byte with one stream byte (§10).
 
 ### PC to node
 
-A debug build (`NODE_DEBUG_CONSOLE`) listens on the console's serial port at
-115 200 baud. A line of hex bytes, `[id] [cmd] [len] [payload…]`, goes in;
-the console adds the CRC and runs it as if it came off the bus. It prints
-`OK` and the reply without its CRC, `NAK unhandled`, or `ERR …`.
-`scripts/node_console.py` is the PC side.
+A node built with its console on (`NODE_DEBUG_CONSOLE`) also takes frames on
+the console's serial port, in the application and in the bootloader: the bus
+frame, `[id][cmd][len][payload][crc8]`, over 8N1 at 115 200 baud
+(`include/console_frame.h`). A frame ends at its length; 5 ms with no byte
+drops a partial one. It is filtered as on the bus: a frame for another id is
+ignored, a bad CRC dropped, a broadcast never answered. The reply comes back
+on the console. `scripts/node_console.py` is the PC side.
 
 ### Node to hardware
 
@@ -85,11 +88,42 @@ PWM for the blower; the Servo library for the vacuum's servos.
 
 ## 3. Lifecycle
 
+### The bootloader
+
+Every reset starts the bootloader (`src/node_boot/`), in the 3 KB boot
+section, on the internal oscillator at 24 MHz. It stays there, answering on
+the bus, until the controller sends `CMD_BOOT_RUN`; nothing has to survive a
+reset to keep it there. It:
+
+* answers `CMD_PING`, and `CMD_GET_TYPE` with `NODE_TYPE_BOOT`;
+* NAKs every application command with `NAK_IN_BOOTLOADER`, ignores stream
+  bytes, and so is never bound to a slot;
+* writes and checks the application (`CMD_BOOT_*`, [bus](bus.md) §4, The
+  bootloader's commands);
+* on `CMD_BOOT_RUN`, if the trailer and its CRC are valid, acks, waits until
+  the ack has left, and jumps to the application at `0x0C00`; else NAKs.
+  Broadcast, it gets no reply.
+
+**The id** is one byte at `0x0BF0`, the end of the boot section, written
+only over UPDI. `0xFF` means none: such a node matches only broadcasts, which
+are never answered, and the bootloader refuses `RUN`. It answers nothing, on
+the bus or the console.
+
+**The trailer** is the last flash page: `[magic][length][crc]`. The CRC-32
+covers the id, the start address and the image, so an image built for one
+node won't run on another. It is checked at reset and after
+`CMD_BOOT_COMMIT`; `CMD_BOOT_RUN` uses that result, so it answers at once.
+
+The bootloader leaves `RSTCTRL.RSTFR` set: DxCore's startup resets the chip
+when it reads 0. An application that crashes and resets lands back in the
+bootloader and stays there; the controller decides whether to run it again.
+
 ### Boot
 
-`setup()` drives DE low and the bus's TX pin idle, sets up the LED, then
-calls the type's `node_setup()`. It starts the USART after that, enables
-interrupts, and blinks the LED once per node id (none for 8 and up).
+`setup()` reads the node id from the boot section (`g_nodeId`), drives DE
+low and the bus's TX pin idle, sets up the LED, then calls the type's
+`node_setup()`. It starts the bus USART after that, unless the id is `0xFF`,
+and enables interrupts.
 
 A node boots disabled, bound to no slot, with no datum and a counter at 0.
 Nothing about the last power-on survives.
@@ -120,9 +154,10 @@ Three things make a node safe:
 | vacuum | stop the pump | close every servo, drop the probe slot |
 | knife | oscillator off, blower to 0 | nothing |
 
-`CMD_DISABLE` and `CMD_ENABLE` are the only commands a node takes by
-broadcast (`cmdAllowsBroadcast()`); the e-stop broadcasts the disable
-([bus](bus.md) §6).
+`CMD_DISABLE` and `CMD_ENABLE` are the only commands an application takes
+by broadcast (`cmdAllowsBroadcast()`); the e-stop broadcasts the disable
+([bus](bus.md) §6). The allowlist's third, `CMD_BOOT_RUN`, is the
+bootloader's; an application ignores it.
 
 ### Failures
 
@@ -170,15 +205,15 @@ vector twice and fail to link.
 
 ### Two inputs
 
-`routeCommand()` runs a frame through the generic commands, then the type's.
-Two callers feed it:
+`dispatchCommand()` takes a frame whose id and CRC have passed: it drops a
+broadcast that isn't allowed, runs the generic commands, then the type's,
+answers an unhandled command with `NAK_UNSUPPORTED`, and returns the reply,
+none for a broadcast. Two callers feed it, so the console can't drift from
+the bus:
 
-* The bus, through `dispatchCommand()`: drops a broadcast that isn't
-  allowed, answers an unhandled command with `NAK_UNSUPPORTED`, never
-  answers a broadcast, and sends the reply.
-* The console (`debug_console.cpp`): the same handlers, so the console can't
-  drift from the bus. It prints the reply instead of sending it, and says
-  `NAK unhandled` where the bus would send a NAK.
+* `loop()`, from the bus queue: it sends the reply on the bus.
+* The console (`debug_console.cpp`), with the same id and CRC checks: it
+  sends the reply on the console.
 
 ### Generic commands
 
@@ -194,6 +229,10 @@ The core answers these for every type:
 | `CMD_MAKE_SAFE` | §3, Make safe | status |
 | `CMD_DATUM_SET` | sets `DATUM` | status |
 | `CMD_NODE_STATUS` | nothing | status |
+| `CMD_ENTER_BOOT` | resets the chip once the ack has left | ack |
+
+A `CMD_BOOT_*` reaching an application is unsupported, so the controller can
+tell which program answers.
 
 The core owns the flags byte. Enabling doesn't set the datum: energising a
 motor doesn't tell the node where the shaft is. Only `CMD_DATUM_SET` does,
@@ -472,8 +511,7 @@ not a meaning, so each type has its own handler.
 
 ### LEDs
 
-The vacuum board has one LED, owned by the address blink; the type lights
-none.
+The vacuum board has one LED; nothing lights it.
 
 ## 11. Knife
 
@@ -534,10 +572,13 @@ nothing. Enable does nothing either; disable turns both off. It has no slot.
 | File | Holds |
 | --- | --- |
 | `include/common.h` | the wire contract shared with the controller: commands, NAK reasons, flags, node types, the broadcast allowlist |
-| `src/node/main.cpp` | boot, `loop()`, silence |
+| `include/boot_layout.h` | the flash layout: boot section, id, application start, trailer |
+| `include/console_frame.h` | the console's framing, shared by both programs |
+| `src/node_boot/` | the bootloader: its bus, its console, flash and the CRC, the command handler |
+| `src/node/main.cpp` | boot, the id, `loop()`, silence, the reset into the bootloader |
 | `src/node/dispatch.cpp` | generic commands, routing, NAK, the flags, make safe |
 | `src/node/node_hooks.h` | the hook contract |
-| `src/node/protocol.h` | the command queue's shape |
+| `src/node/protocol.h` | the command queue's shape, `g_nodeId` |
 | `src/node/debug_console.cpp` | the console |
 | `src/node/rs485/frame.h` | the framer and the error checks |
 | `src/node/rs485/isr_generic.cpp` | the receive interrupt for every type but the stepper |
