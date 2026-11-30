@@ -1,6 +1,6 @@
 # Node bootloader: update DB32 nodes over the bus
 
-**Open.** Branches 1, 2 and 2b done; branches 3–5 not started.
+**Open.** Branches 1, 2, 2b and 3 done; branches 4–5 not started.
 
 Today every node is flashed over UPDI (`upload_protocol = serialupdi` in
 `platformio.ini`); the application starts at address 0 and owns the chip, so
@@ -472,7 +472,47 @@ the Pico can relay.
 * **Backup before an update** is host policy (branch 5): the host reads the
   image first unless `INFO` shows no valid trailer.
 
-**Status:** not started.
+**Status:** merged. Unblocks branch 4.
+
+**Outcome:**
+
+* **`BOOTSIZE` 6 (3 KB), not 4.** The bootloader is 2146 bytes, 2536 with its
+  console, against 2032 below the id at 4. The identity is at `0x0BF0`, the
+  application at `0x0C00`. Getting there took one bitwise CRC-8 (the table
+  was compiled in twice) and `-nostartfiles`: `main.c` supplies a reset
+  jump in `.vectors` (the linker puts `.progmem` before `.init`), and
+  `scripts/pio/node_boot.py` passes the flag, since `build_flags` reach the
+  linker only as `-Wl,`.
+* **Settled here:** the folded CRC is CRC-32 over id ‖ `APP_START` as u32 LE
+  ‖ image; the trailer is `[magic "URMI"][length][crc]`, little-endian; a
+  `WRITE` into a valid image wipes the trailer first; chunks go in order
+  within a page and `COMMIT` writes a final partial page; the image check
+  runs at reset and after `COMMIT`, so `RUN` answers at once.
+  `console_frame.h` leaves the CRC and id checks to the caller.
+* **For branch 4:**
+  * **Until the controller sends `RUN`, a node with this firmware never runs
+    its application;** the boot sweep's make-safe gets `NAK_IN_BOOTLOADER`.
+    Branch 4 must land before these nodes go on the machine.
+  * **`COMMIT` takes ~6 ms per KB** (~730 ms for a full image): past the
+    20 ms answer timeout, so the relay needs a longer one for it.
+  * **`NODE_TYPE_BOOT` is not in the host's mirror** (`web/src/machine/
+    schema.ts`).
+  * `CMD_NODE_STATUS` is 0x03 and `CMD_DATUM_SET` 0x0A; the Pico takes them
+    from `common.h`.
+* **Bench,** on a spare node 3 board (older revision, off the machine):
+  Upload Bootloader; the bootloader's answers and NAKs; a 5 KB image written
+  over the bus in 0.67 s and 7 KB over the console in 1.14 s, read back
+  matching; `RUN`, `ENTER_BOOT`, broadcast `RUN`; a frame for another id and
+  a broadcast unanswered; a node with no identity silent to everything. The
+  board was left with the console builds of both programs.
+* **Docs:** `nodes.md`, `bus.md` and `firmware-build.md` describe the
+  bootloader, but their stamps did not move: each page's diff also holds
+  unchecked commits from before this branch (`45a21d7`'s comment pruning
+  across 22 node files, the ATtiny removal). `commands.md` and `packets.md`
+  are the USB protocol, which this branch doesn't touch.
+* **Out of scope:** the node application has no watchdog (open question
+  above). `node_console.py` replaces the bench's `bus.py`; neither the bus
+  path nor the console needs the Pico.
 
 ### Branch 4: `feature/pico-bus-passthrough`
 
