@@ -1,6 +1,6 @@
 # Node bootloader: update DB32 nodes over the bus
 
-**Open.** Branches 1, 2, 2b and 3 done; branches 4–5 not started.
+**Open.** Branches 1, 2, 2b and 3 done; branches 4a, 4b and 5 not started.
 
 Today every node is flashed over UPDI (`upload_protocol = serialupdi` in
 `platformio.ini`); the application starts at address 0 and owns the chip, so
@@ -90,8 +90,10 @@ reset to keep it there: no magic word, no reserved RAM.
   can't carry anything across a reset: every reset clears them (datasheet
   §9.2.1, Table 14-1).
 
-`RUN` is broadcast at the end of the controller's boot sweep, and sent to one
-node after an update. A node never runs without a controller, as today.
+The controller's boot runs `bus_include` on each node it expects, which sends
+that node `RUN` (branch 4a; this replaces a broadcast `RUN` at the end of the
+sweep). `RUN` is also sent to one node after an update. A node never runs
+without a controller, as today.
 
 ### Bus
 
@@ -184,7 +186,9 @@ A write is bound by the node's flash, ~4 s per 128 KB; a read by the bus,
 ### Identity
 
 One byte at `0x0BF0`, the end of the boot section with `BOOTSIZE` 6, compiled
-in from `BOOT_NODE_ID`. `0xFF` means no identity: erased flash reads it, an
+in from `BOOT_NODE_ID`. Branch 4a adds the node type beside it at `0x0BF1`,
+from `NODE_TYPE`, for the bootloader's safe pin levels; `CMD_BOOT_INFO`
+reports it. `0xFF` means no identity: erased flash reads it, an
 unprovisioned `node_boot` defaults to it, and it is the broadcast address,
 never a node's. No magic or check copy: nothing but UPDI writes the boot
 section, and `CMD_BOOT_INFO` carries the bootloader's version.
@@ -514,29 +518,135 @@ the Pico can relay.
   above). `node_console.py` replaces the bench's `bus.py`; neither the bus
   path nor the console needs the Pico.
 
-### Branch 4: `feature/pico-bus-passthrough`
+Branch 4 was split in planning: 4a is how nodes join and leave the bus, which
+the machine needs before these nodes go on it; 4b is the update relay.
+
+### Branch 4a: `feature/pico-boot-sweep`
 
 **Type:** feature. **Depends on:** branch 3.
 
-**Purpose:** the Core 0 relay command, refused unless idle; `RUN` broadcast at
-the end of the boot sweep; bootloader-mode nodes recognised and never bound.
-On `NAK_IN_BOOTLOADER`:
+**Purpose:** nodes join the bus only through `bus_include`, at boot and at
+runtime; a node in its bootloader is recognised, never bound, and reported;
+the bootloader drives its type's outputs safe.
 
-* **Idle:** send `RUN`, wait for a ping, retry the command. A NAK on `RUN` is
-  the fault "no valid application"; `NAK_IN_BOOTLOADER` again after a good
-  `RUN` is "application crashes on start". The controller stops after 3
-  `RUN`s to one node.
-* **During a job or a leg:** an alarm, "node reset". The node has lost its
-  position and datum; it gets `RUN` as the alarm clears, and homes again.
+**Node state.** Two independent flags per bus id:
 
-**Files:** `src/rp2350/core0/cmd/table.h`, `src/rp2350/core1/bus/`.
-**Docs:** `system/controller.md`, `system/bus.md`, `reference/commands.md`.
+| Flag | Set by | Cleared by |
+| --- | --- | --- |
+| `down` | a failed include; a node found in its bootloader at runtime | a successful include only |
+| `excluded` | `bus_exclude`; at boot, every id not included | a successful include |
+
+A node is **included** once an include succeeds. Only included nodes are
+usable: the checks that today ask "does the config mark it present" ask "is it
+included". **`F_BUS`** is a node that is down, `required` and not excluded.
+`down` replaces `mute`; `touched` stays, as the set `stop` makes safe.
+
+**`bus_include <id>`**, any id in range that is down or excluded; refused on an
+included one. Only with the bus free, as `pingnode`.
+
+1. `CMD_GET_TYPE`. If the application answers: make-safe, `CMD_ENTER_BOOT`,
+   and `GET_TYPE` again must answer `NODE_TYPE_BOOT`.
+2. `CMD_BOOT_RUN`, wait for the application, make-safe.
+3. Confirmed: included, `down` and `excluded` cleared. Otherwise down with a
+   reason; an excluded id stays excluded. At most 3 `RUN`s per include.
+
+Every include ends with a freshly started node, and proves the
+bootloader-to-application path an update relies on.
+
+**`bus_exclude <id>`**, an included or down node: make-safe, unbind, datum
+void. Refused while a job or leg uses the node (the existing gate).
+
+**Boot** (power-on and `reset`):
+
+* `bus_include` on every node the config names, and on every touched node
+  that was included;
+* `CMD_ENTER_BOOT` to every touched node that was not included (a
+  `NAK_IN_BOOTLOADER` confirms it is already there);
+* every other id in range: excluded.
+
+There is no broadcast `RUN`, and no late default map: an include that clears
+`F_BUS` after boot leaves the map to `axes_map`.
+
+**A node found reset:** a relay that gets `NAK_IN_BOOTLOADER` marks the node
+down with `reset` and answers `nak in_bootloader`. During a job or a leg it
+raises a new alarm, "node reset"; the host's `AlarmReason` mirror gains it in
+this branch (an unknown reason shows as no alarm). The node is included again
+by hand. This replaces the plan's earlier idle auto-retry (send `RUN`, wait,
+retry the command), which hid a reset behind a command that seemed to work.
+
+**`get down`:** `<id>:<reason>,…`, empty when none, in `pos` style. Reasons:
+
+| Reason | Means |
+| --- | --- |
+| `timeout` | no answer: absent, unplugged, or no identity |
+| `no_image` | the bootloader NAKed `RUN` |
+| `crash` | back in its bootloader after a good `RUN` |
+| `reset` | found in its bootloader at runtime |
+| `unsupported` | NAKed `ENTER_BOOT`: an application from before the bootloader |
+
+`STATUS_RSP` does not change; it carries only the `F_BUS` bit. `excluded` and
+`touched` keep their keys.
+
+**Config:** `present` is renamed `required`, and decides `F_BUS` only. The
+binary config is unchanged.
+
+**Safe pins.** The bootloader drove only the bus pins, leaving every output to
+the board's resistors. Its first act becomes driving its type's outputs safe,
+from a header next to the board headers (`src/node/board/avr128db32/`, out of
+the Pico's reach); `node_make_safe()` applies the same levels.
+
+* One set for every type is impossible: PD1 is the knife's oscillator output
+  but a stepper's limit or Hall input, and PD6 is the stepper's EN (high is
+  off) but the vacuum's servo 6 (low).
+* So the node type joins the identity, at `0x0BF1`, compiled in from
+  `NODE_TYPE`; `CMD_BOOT_INFO` reports it. An erased or unknown type drives
+  nothing.
+* The EN pin alone disables every driver: TMC2660's ENN cuts the power stage
+  (its `toff(0)` is redundant), DRV8825 and DM542 are active low. The DM542's
+  opto input polarity depends on the board's wiring: check it on the bench.
+* Only resistors cover the microseconds between reset and the bootloader's
+  first instructions.
+
+**Files:** `src/rp2350/core0/ops/bus.*`, `cmd/axis.cpp`, `cmd/get.cpp`,
+`cmd/table.h`, the `present` checks across `core0/ops/`, `controller/seq/`,
+`data_plane.cpp` and `config/config_decode.*`; `src/node_boot/`, the safe-pin
+header, `src/node/dispatch.cpp`, `include/common.h` (`CMD_BOOT_INFO`),
+`include/boot_layout.h`, `platformio.ini` (the type for `node_boot`);
+`config/controller.jsonc`; `web/src/config/`, `web/src/machine/schema.ts`
+(`NODE_TYPE_BOOT`, the alarm reason), and the host's readers of `mute`.
+**Docs:** `reference/commands.md`, `reference/packets.md` (wording),
+`system/controller.md`, `system/bus.md`, `system/nodes.md`, the config
+reference.
+
+**Bench:** a node in its bootloader with a meter on EN, laser, SSR and
+oscillator, per type; include, exclude, and a reset found mid-session.
+
+**Status:** not started.
+
+### Branch 4b: `feature/pico-bus-passthrough`
+
+**Type:** feature. **Depends on:** branch 4a.
+
+**Purpose:** the host's update reaches the node through the Pico, as decided
+under Pico above, refused unless idle.
+
+* Core 0 reaches the bus through the existing RPC (`ipc/core1_rpc.h`,
+  `RPC_OP_NODE`). `RPC_ARG_MAX` (20) and `RPC_PAYLOAD_MAX` (32) are sized for
+  motion commands: grow them, or add an op, for `WRITE` and `READ` chunks.
+* Core 1's answer timeout is one value for every command; `COMMIT` needs
+  about 1 s.
+* The windowed page-record write stream, and the streamed `READ`.
+
+**Files:** `src/rp2350/core0/cmd/table.h`, `core0/data_plane.cpp`,
+`src/rp2350/ipc/`, `core1/rpc_server.cpp`, `core1/bus/`. **Docs:**
+`reference/packets.md`, `reference/commands.md`, `system/wire.md`,
+`system/controller.md`, `system/bus.md`.
 
 **Status:** not started.
 
 ### Branch 5: `feature/host-node-update`
 
-**Type:** feature. **Depends on:** branch 4.
+**Type:** feature. **Depends on:** branch 4b.
 
 **Purpose:** the update in `urumi-host`: `INFO`, metadata check, optional
 `READ` backup, `ENTER_BOOT`, `INVALIDATE`, `WRITE`…, `COMMIT`, `RUN`, `INFO`.
@@ -550,8 +660,6 @@ changes.
 
 ## Open questions
 
-* **Core 0 ↔ Core 1:** how update requests reach the bus side, which Core 1
-  owns.
 * **Watchdog:** the node application has none. Its own change: a timeout, a
   feed point in `loop()`, and what a reset mid-move means. A watchdog reset
   lands in the bootloader like any other.
