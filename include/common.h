@@ -8,6 +8,7 @@
 // ─── Bus ───────────────────────────────────────────────────────────────────────
 #define RS485_BAUD          921600
 #define RESPONSE_TIMEOUT_MS    20
+#define BUS_FRAME_MAX       (3 + 255 + 1)   // [id][cmd][len][payload][crc]
 
 // Never answered. 0xFF, so a zeroed buffer cannot broadcast.
 #define BUS_ADDR_BROADCAST 0xFF

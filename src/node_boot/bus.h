@@ -2,8 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-
-#define BUS_FRAME_MAX (3 + 255 + 1)   // [id][cmd][len][payload][crc]
+#include "common.h"   // after stdbool: common.h needs it in C
 
 void bus_init(void);
 void bus_deinit(void);

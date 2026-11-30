@@ -152,8 +152,8 @@ static void serveNodeCmd(const RpcRequest* req) {
 
     uint8_t buf[RPC_PAYLOAD_MAX];
     uint8_t gotCmd = 0;
-    const uint8_t rxLen = receivePacket(req->node, expect, buf,
-                                        RESPONSE_TIMEOUT_MS, &gotCmd);
+    const uint32_t timeout = req->timeoutMs ? req->timeoutMs : RESPONSE_TIMEOUT_MS;
+    const uint8_t rxLen = receivePacket(req->node, expect, buf, sizeof buf, timeout, &gotCmd);
 
     if (rxLen == 0xFF) { replyWith(req, RPC_TIMEOUT, nullptr, 0); return; }
 

@@ -135,6 +135,7 @@ typedef struct {
     uint8_t  node;                 // bus id, or BUS_ADDR_BROADCAST
     uint16_t id;                   // echoed in the reply; 0 = fire-and-forget
     uint16_t session;              // node session token; 0 until §8.2 lands
+    uint16_t timeoutMs;            // reply wait; 0 = RESPONSE_TIMEOUT_MS
     uint8_t  argLen;
     uint8_t  args[RPC_ARG_MAX];
 } RpcRequest;

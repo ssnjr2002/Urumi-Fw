@@ -31,8 +31,11 @@ void sendPacket(uint8_t* packet, uint8_t len);
 // arrived, so the caller can tell the two apart. Callers that pass nullptr get
 // the old behaviour and read a NAK as a (short, unparseable) success, so every
 // caller that can receive one must pass it.
+//
+// `outMax` is the size of `outPayload`: a frame whose payload is longer is
+// discarded like a bad one.
 uint8_t receivePacket(uint8_t expectedNode, uint8_t expectedCmd,
-                      uint8_t* outPayload, uint32_t timeoutMs,
+                      uint8_t* outPayload, uint8_t outMax, uint32_t timeoutMs,
                       uint8_t* outCmd = nullptr);
 
 // One command to `node` with a one-byte payload, answered by the same opcode:

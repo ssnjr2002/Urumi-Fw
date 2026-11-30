@@ -76,7 +76,7 @@ static bool confirmOpen(const ProbeLegReq* rq, uint8_t vacStep, uint8_t vacDir) 
     sendPacket(pkt, 4);
     uint8_t buf[RPC_PAYLOAD_MAX];
     uint8_t gotCmd = 0;
-    const uint8_t rxLen = receivePacket(rq->vacNode, CMD_SWITCH_GET, buf,
+    const uint8_t rxLen = receivePacket(rq->vacNode, CMD_SWITCH_GET, buf, sizeof buf,
                                         PROBE_CONFIRM_TIMEOUT_MS, &gotCmd);
     if (rxLen == 0xFF || gotCmd == CMD_NAK || rxLen < 1) return false;
     return buf[0] != 0;                      // 1 = open = the surface
