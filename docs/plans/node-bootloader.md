@@ -1,6 +1,6 @@
 # Node bootloader: update DB32 nodes over the bus
 
-**Open.** Branches 1, 2, 2b, 3 and 4a done; branches 4b and 5 not started.
+**Open.** Branches 1, 2, 2b, 3, 4a and 4b done; branch 5 not started.
 
 Today every node is flashed over UPDI (`upload_protocol = serialupdi` in
 `platformio.ini`); the application starts at address 0 and owns the chip, so
@@ -843,7 +843,68 @@ host ──USB──► Core 0 ──RPC + page buffer──► Core 1 ──RS4
 `reference/commands.md`, `system/wire.md`, `system/controller.md`,
 `system/bus.md`.
 
-**Status:** not started.
+**Status:** merged. Unblocks branch 5.
+
+**Outcome:**
+
+* **Deviations:**
+  * **Reads use 240-byte chunks** (240 + 240 + 32), as writes do, not the
+    node's 251: one constant, `NODEFLASH_CHUNK`.
+  * **A failed write chunk isn't retried;** the page is. The node takes a
+    page's chunks only in order, so a resent middle chunk is refused. A read
+    chunk is retried up to three times.
+  * **Opening sends `ENTER_BOOT`** unless the node already answers
+    `NODE_TYPE_BOOT`; an unreachable node leaves the context closed and the
+    masks as they were.
+  * **Under an e-stop the close is quiet:** a target included on open is
+    marked down `reset`, not included, so no `RUN` goes out mid-sweep.
+  * **`bus_include` and `bus_exclude` are refused inside for every node,**
+    not only the target: they are `K_CLEAR`, refused in any context.
+  * **A new command kind, `K_NODEFLASH` (7):** every flag bit was taken.
+  * **Core 1 checks `estopRequested` between chunks,** so the sweep waits
+    at most one chunk, not a page.
+  * **`receivePacket()` takes the caller's buffer size:** besides its own
+    buffer, it copied any payload into callers' 32-byte buffers.
+  * **`crc8()` takes a `uint16_t` length:** a 520-byte record's CRC was
+    taken over 8 bytes. The same for every length up to 255.
+  * **`scripts/nodeflash.py`** (`info`, `read`, `write`) is the bench tool
+    until the host has its own.
+* **For branch 5:**
+  * The records, replies and commands are in `reference/packets.md` and
+    `reference/commands.md`; `web/src/packets/constants.ts` lacks them, so
+    the "byte for byte" claim in `packets.md` is untrue until branch 5 adds
+    them. State 10 and context 4 are new to the host's status decode.
+  * **`wire.md` wasn't touched:** its stamp is `0d5cf2b`, behind ~2,900
+    lines of unrelated host link drift. Branch 5 re-checks it and adds the
+    node-flash traffic.
+  * The host keeps at most two pages unacked, sends `SEQRESET` before the
+    first page and not mid-transfer (the seq counts queued pages), and
+    resends from the oldest unacked page on `NACK_NODE`. The commit CRC is
+    CRC32 over id ‖ `APP_START` (u32 LE) ‖ image; `scripts/nodeflash.py`
+    computes it.
+  * Flashing an axis node unmaps its axis: open excludes it, and the
+    re-include doesn't map. `unalarm` or `axes_map` maps it again.
+* **Bench** (Pico on COM8; node 6 written, nodes 3 and 6 read):
+  * Read 11 pages in 0.11 s (~48 KB/s); written ~36 ms per page (plan:
+    ~21), 128 KB in about 9 s. Every check matched: frame CRC8s, the range's
+    CRC32, the node's folded CRC.
+  * Refusals: records outside the context, an absent node, the gate inside
+    (`jog`, `home`, `nodestat`, `bus_include`/`bus_exclude`, a second
+    `nodeflash`, `axes_enable`, `unalarm`), unaligned or empty ranges, a
+    read past flash, a third page (`FULL`), a command mid-transfer
+    (`busy`), a duplicate seq.
+  * Failures: a bad commit CRC; a page into the trailer (`NACK_NODE ...
+    nak bad_arg`); host silence, `ABORT` and `stop` with a page on the bus;
+    node 3 left without an image (`no_image`, F_BUS, ALARM) and rewritten
+    from ALARM; bus power cut mid-write (`NACK_NODE ... timeout`, context
+    kept open, resumed from the unacked seq once powered).
+* **Out of scope:**
+  * **`F_UNMAPPED` after the first `stop` following a boot:** the estop
+    fences the default map's X and Y slots while their request stands, and
+    a fenced slot satisfies only `-`. Existing behaviour; `unstop` forgets
+    the request.
+  * **A bus power cut restarts every node;** each is found down `reset` at
+    its next relay, and `bus_include` brings it back.
 
 ### Branch 5: `feature/host-node-update`
 
