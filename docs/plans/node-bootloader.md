@@ -708,17 +708,62 @@ oscillator, per type; include, exclude, and a reset found mid-session.
 **Purpose:** the host's update reaches the node through the Pico, as decided
 under Pico above, refused unless idle.
 
-* Core 0 reaches the bus through the existing RPC (`ipc/core1_rpc.h`,
-  `RPC_OP_NODE`). `RPC_ARG_MAX` (20) and `RPC_PAYLOAD_MAX` (32) are sized for
-  motion commands: grow them, or add an op, for `WRITE` and `READ` chunks.
-* Core 1's answer timeout is one value for every command; `COMMIT` needs
-  about 1 s.
-* The windowed page-record write stream, and the streamed `READ`.
+**The path to the bus: page ops on the existing RPC.** Core 1 stays the
+bus's only owner (`ipc/core1_rpc.h`); `RpcRequest` and `RpcReply` keep their
+size.
+
+* Two new ops, `RPC_OP_BOOT_WRITE` and `RPC_OP_BOOT_READ`, each one page. The
+  page sits in a buffer shared by the two cores, safe because the context
+  below holds the machine still and one transaction is in flight. The request
+  carries the page address.
+  * Write: Core 1 splits the page into `CMD_BOOT_WRITE` chunks and replies
+    once the node acks the last one (written), or with its NAK.
+  * Read: Core 1 pulls `CMD_BOOT_READ` chunks into the buffer, retrying on the
+    bus itself, and replies when the page is full.
+* A per-request timeout in `RpcRequest`, 0 meaning `RESPONSE_TIMEOUT_MS`, for
+  `COMMIT`'s ~1 s. `INFO`, `ENTER_BOOT`, `INVALIDATE`, `COMMIT` and `RUN` stay
+  `RPC_OP_NODE` calls.
+* The 16-page window lives between the host and Core 0; Core 0 keeps one page
+  op in flight on the bus and runs the window around it.
+* A separate path (Core 0 driving the bus while idle) was rejected: Core 1
+  feeds the nodes' bus-silence timeout and carries estop and make-safe, and
+  the bus is serial and the node blocks ~15 ms per page anyway, so it buys no
+  speed.
+
+**The boot context: `CTX_BOOT`, shown as `STATE_BOOT` (10).** A context, like
+`CTX_PROBE`, so the command-kind gate holds every other activity off for its
+length and `get state` shows it. It covers update and backup alike: the node
+must be in its bootloader for either.
+
+* **One node per context.** The host loops over nodes for `all_nodes`; the
+  Pico tracks one target, and a host that dies leaves at most one node
+  half-done.
+* **Opens** with no context open and the state IDLE or ALARM. ALARM is the
+  main case: a bad image leaves its node down (`no_image`), so F_BUS, so
+  ALARM. Refused in JOB, HOMING, PROBING (a context is open), JOGGING,
+  TRAVERSE (motion), and ESTOP (the sweep is not done; ALARM follows).
+* **On open,** Core 0 records whether the target was excluded, then excludes
+  it, which clears its F_BUS. Other faults stay; an update moves nothing.
+* **The boot commands are exempt from the target's exclusion,** as
+  `CMD_MAKE_SAFE` is from every exclusion.
+* **While open,** `bus_include` and `bus_exclude` naming the target are
+  refused; other nodes are unaffected.
+* **Faults don't close it.** It may open under ALARM, so a new fault mid-way
+  doesn't end it either.
+* **Closes** after `RUN`, on an abort, on an estop, or when the host is silent
+  past a timeout.
+* **On close, whatever the cause,** the target's exclusion returns to what it
+  was on open. A node included on open (down counts as included) is included
+  again through branch 4a's include path, which restarts it and voids its
+  datum; one excluded on open stays excluded. A node left mid-update comes
+  back down with `no_image`, and the host opens the context again to retry.
 
 **Files:** `src/rp2350/core0/cmd/table.h`, `core0/data_plane.cpp`,
-`src/rp2350/ipc/`, `core1/rpc_server.cpp`, `core1/bus/`. **Docs:**
-`reference/packets.md`, `reference/commands.md`, `system/wire.md`,
-`system/controller.md`, `system/bus.md`.
+`src/rp2350/ipc/` (with `shared_state.h` for the context and state),
+`core0/ops/` (the context, `bus.cpp`), `core0/cmd/gate.h`,
+`core1/rpc_server.cpp`, `core1/bus/`. **Docs:** `reference/packets.md`,
+`reference/commands.md`, `system/wire.md`, `system/controller.md`,
+`system/bus.md`.
 
 **Status:** not started.
 
