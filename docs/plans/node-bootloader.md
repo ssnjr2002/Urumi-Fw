@@ -712,7 +712,7 @@ under Pico above, refused unless idle.
 bus's only owner (`ipc/core1_rpc.h`); `RpcRequest` and `RpcReply` keep their
 size.
 
-* Two new ops, `RPC_OP_BOOT_WRITE` and `RPC_OP_BOOT_READ`, each one page. The
+* Two new ops, `RPC_OP_NODEFLASH_WRITE` and `RPC_OP_NODEFLASH_READ`, each one page. The
   page sits in a buffer shared by the two cores, safe because the context
   below holds the machine still and one transaction is in flight. The request
   carries the page address.
@@ -723,14 +723,59 @@ size.
 * A per-request timeout in `RpcRequest`, 0 meaning `RESPONSE_TIMEOUT_MS`, for
   `COMMIT`'s ~1 s. `INFO`, `ENTER_BOOT`, `INVALIDATE`, `COMMIT` and `RUN` stay
   `RPC_OP_NODE` calls.
-* The 16-page window lives between the host and Core 0; Core 0 keeps one page
-  op in flight on the bus and runs the window around it.
+* Core 0 holds two pages, one on the bus and one arriving; USB flow control
+  holds the host back past that. This replaces the window of 16 under Pico
+  above: the node's flash is the bottleneck, so a deeper window buys nothing.
 * A separate path (Core 0 driving the bus while idle) was rejected: Core 1
   feeds the nodes' bus-silence timeout and carries estop and make-safe, and
   the bus is serial and the node blocks ~15 ms per page anyway, so it buys no
   speed.
 
-**The boot context: `CTX_BOOT`, shown as `STATE_BOOT` (10).** A context, like
+**Vocabulary.** "Node flash" names the node's application flash as the
+controller reaches it; "boot" stays the node's word (`CMD_BOOT_*`, the
+bootloader) and the controller's start-up (`busBoot`), and "update" is left
+out because, as a prefix, it reads as a verb.
+
+| Thing | Name |
+| --- | --- |
+| Context, state | `CTX_NODEFLASH`, `STATE_NODEFLASH` (10), printed `NODEFLASH` |
+| Text commands | `nodeflash <id>` opens; `nodeflash_info` (`CMD_BOOT_INFO`: `ok id= version= valid= len= crc= type=`); `nodeflash_invalidate`; `nodeflash_commit <len> <crc>`; `nodeflash_end` closes |
+| USB records | `NODEFLASH_PAGE` (host → Pico: seq, address, 512 bytes, CRC8), `NODEFLASH_READ` (host → Pico: start, length), `NODEFLASH_DATA` (Pico → host: one page), `NODEFLASH_READ_END` (Pico → host: CRC-32 over the range) |
+| NACK reason | `MSEG_NACK_NODE`: the node refused or didn't answer; the text gives the page address and the bus result |
+| RPC | `RPC_OP_NODEFLASH_WRITE`, `RPC_OP_NODEFLASH_READ`, `RpcRequest.timeoutMs` (0 = `RESPONSE_TIMEOUT_MS`) |
+| Shared | `nodeflashPages[2][512]`, `NODEFLASH_CHUNK` (240), `NODEFLASH_SILENCE_MS` |
+
+* **Record layouts** (little-endian, CRC8 last over the bytes before it):
+
+  | Record | Dir | Magic | Bytes | Layout |
+  | --- | --- | --- | --- | --- |
+  | `NODEFLASH_PAGE` | host → Pico | 0xBD | 520 | [1] 0, [2] seq, [3..6] addr, [7..518] data |
+  | `NODEFLASH_READ` | host → Pico | 0xBE | 10 | [1..4] start, [5..8] length |
+  | `NODEFLASH_DATA` | Pico → host | 0xBF | 518 | [1..4] addr, [5..516] data |
+  | `NODEFLASH_READ_END` | Pico → host | 0xAB | 6 | [1..4] CRC-32 of the range |
+
+  * 0xAB was the retired MicroSegment, host → Pico only; Pico → host never
+    carried it.
+  * A page's cumulative `MSEG_ACK` advances once the node has written it, so
+    the host's window is two pages; a third with both slots busy gets
+    `MSEG_NACK_FULL`. A node failure gets `MSEG_NACK_NODE` (0x17), the page
+    waiting behind it is dropped, and the host goes back to the unacked seq.
+  * A read is not sequenced: one `DATA` per page, then `READ_END`, or the
+    `MSEG_NACK_NODE` NACK instead. Start and length are page-aligned.
+  * `ABORT` inside the context drops the page in flight and closes it, as
+    `nodeflash_end`.
+* No `RUN` command: `nodeflash_end` restores the target's exclusion as it was
+  on open. A target included on open goes back through the include path,
+  which runs it; one excluded on open stays excluded, in its bootloader,
+  until a `bus_include` runs it.
+* **Gate:** `nodeflash <id>` from IDLE or ALARM with no context open; the
+  other `nodeflash_*` commands and the `NODEFLASH_*` records inside the
+  context only; `stop`, `get` and the other `K_ANY`/`K_READ` rows still
+  admitted inside; bus reads (`nodestat`, `pingnode`, …) refused inside.
+* The controller's start-up keeps showing ALARM: the loop isn't running
+  during it, so no state would be read.
+
+**The node-flash context.** A context, like
 `CTX_PROBE`, so the command-kind gate holds every other activity off for its
 length and `get state` shows it. It covers update and backup alike: the node
 must be in its bootloader for either.
@@ -744,8 +789,9 @@ must be in its bootloader for either.
   TRAVERSE (motion), and ESTOP (the sweep is not done; ALARM follows).
 * **On open,** Core 0 records whether the target was excluded, then excludes
   it, which clears its F_BUS. Other faults stay; an update moves nothing.
-* **The boot commands are exempt from the target's exclusion,** as
-  `CMD_MAKE_SAFE` is from every exclusion.
+* **The target is lifted from the RPC's exclusion mask** while the context is
+  open, as `busInclude` does for its node (`rpcSetExcluded`); every other path
+  still sees it excluded. No per-command exemption.
 * **While open,** `bus_include` and `bus_exclude` naming the target are
   refused; other nodes are unaffected.
 * **Faults don't close it.** It may open under ALARM, so a new fault mid-way
@@ -757,6 +803,38 @@ must be in its bootloader for either.
   again through branch 4a's include path, which restarts it and voids its
   datum; one excluded on open stays excluded. A node left mid-update comes
   back down with `no_image`, and the host opens the context again to retry.
+
+**The pipeline, stage by stage.** Write runs left to right, read right to
+left.
+
+```text
+host ──USB──► Core 0 ──RPC + page buffer──► Core 1 ──RS485──► node bootloader
+```
+
+| Stage | Unit | Limit | Check |
+| --- | --- | --- | --- |
+| Host | 512-byte page as a record: magic, seq, address, data, CRC8 | none | builds the record CRC8 |
+| USB CDC | a byte stream; the 64-byte packets and TinyUSB's 256-byte buffers are invisible to the code | ~1 MB/s, flow-controlled, lossless | USB's own per-packet CRC and resend |
+| Core 0 | a whole record, in a new receiver (the packet buffer `pktBuf` holds 62) | two pages held | the record CRC8 (framing) |
+| Core 0 → Core 1 | one page op over the shared page buffer | one in flight | |
+| Core 1 → bus | frames of ≤ 259 bytes ([id][cmd][len ≤ 255][payload][crc]); a page is 240 + 240 + 32 | ~3 ms per 240-byte chunk at 921.6 kbaud | bus CRC8 per frame |
+| Node bootloader | 259-byte frame buffer, one 512-byte page buffer; chunks in order from offset 0 | the last chunk's ack follows the erase and write, ~15 ms | its folded CRC-32 at `COMMIT` |
+
+* **The bottleneck is the node's flash:** ~21 ms per page (~6 ms on the bus,
+  ~15 ms writing), against ~0.5 ms per page on USB.
+* **Read:** the node replies ≤ 251 bytes per chunk; Core 1 fills the page
+  buffer; Core 0 writes the whole page as one frame. `Serial.write` of a
+  520-byte frame waits under 1 ms for the host to drain the 256-byte
+  transmit buffer; nothing is lost.
+* **CRCs:** USB, the record CRC8 and the bus CRC8 each guard their own hop;
+  end to end, `COMMIT`'s CRC-32 checks a write and the read's done frame a
+  backup. No per-page CRC-32.
+* **Core 1's receive buffer** (`receivePacket`, `rxBuf[32]`, no bound on the
+  index) grows to `BUS_FRAME_MAX` with a bound. Today a long frame, or noise
+  with a large length byte, overwrites Core 1's stack.
+* **Timeouts:** `RESPONSE_TIMEOUT_MS` (20 ms) is near a last chunk's ~15 ms
+  write plus its time on the bus, so the page ops use the per-request
+  timeout too, not only `COMMIT`.
 
 **Files:** `src/rp2350/core0/cmd/table.h`, `core0/data_plane.cpp`,
 `src/rp2350/ipc/` (with `shared_state.h` for the context and state),
@@ -777,7 +855,10 @@ must be in its bootloader for either.
 
 **Files:** `web/src/` (packets, a new update module), `web/demo` if it gets a
 UI, `node_app` and `all_nodes` in `platformio.ini`, the upload script. **Docs:** `reference/host-api/`, `system/host-build.md` if the build
-changes.
+changes, and a new `system/node-update.md`: the update end to end, as
+`system/jobs.md` does for a job. Start it from branch 4b's pipeline (diagram,
+stage table, bottleneck, which CRC covers what) and add the host's loop; the
+layer pages keep their details and the new page links them.
 
 **Status:** not started.
 
