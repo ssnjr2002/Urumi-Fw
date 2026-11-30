@@ -603,6 +603,23 @@ the datum witness catches the latter at the next leg end or bind.
 `STATUS_RSP` does not change; it carries only the `F_BUS` bit. `excluded` and
 `touched` keep their keys.
 
+**Names:**
+
+* `bus_include <id>`: `ok`, `err included`, `err bad_node`, `err estop`,
+  `err down <reason>`. `bus_exclude <id> …`: `ok`, `err not_included`,
+  `err bad_node`. Both are `K_CLEAR`: nothing running, no context.
+* `ops/bus.h`: `busBoot()` (was `busSweep`), `busInclude(id)` returning a
+  `BusDown` (`DOWN_NONE` = included), `busExclude(ids)`, `busTick()`, and
+  `busDown()`, `busExcluded()`, `busIncluded()` (derived: neither down nor
+  excluded), `busTouched()`, `busDownReason(id)`, `busDownText()`.
+* `ipc/core1_rpc.*`: `rpcFinish` records a `NAK_IN_BOOTLOADER` per node;
+  `rpcTakeResets(ids)` hands those over and clears them. `rpcResultText`
+  prints `nak in_bootloader`.
+* Include waits: `BUS_INCLUDE_WAIT_MS` (1000, until the bench measures it),
+  pinging every 20 ms.
+* At boot, a wanted id whose include fails is down and not excluded, so a
+  missing config node raises `F_BUS` as the sweep's mute did.
+
 **Config:** `present` is renamed `required`, and decides `F_BUS` only. The
 binary config is unchanged.
 
