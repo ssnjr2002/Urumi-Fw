@@ -910,16 +910,33 @@ host ──USB──► Core 0 ──RPC + page buffer──► Core 1 ──RS4
 
 **Type:** feature. **Depends on:** branch 4b.
 
-**Purpose:** the update in `urumi-host`: `INFO`, metadata check, optional
-`READ` backup, `ENTER_BOOT`, `INVALIDATE`, `WRITE`…, `COMMIT`, `RUN`, `INFO`.
-`nodeN`'s **Upload** goes over the bus, and `all_nodes` arrives.
+**Purpose:** flashing node applications over the bus from PlatformIO, through
+`scripts/nodeflash.py`, with no host involved. `nodeN` stays UPDI only.
 
-**Files:** `web/src/` (packets, a new update module), `web/demo` if it gets a
-UI, `node_app` and `all_nodes` in `platformio.ini`, the upload script. **Docs:** `reference/host-api/`, `system/host-build.md` if the build
-changes, and a new `system/node-update.md`: the update end to end, as
-`system/jobs.md` does for a job. Start it from branch 4b's pipeline (diagram,
-stage table, bottleneck, which CRC covers what) and add the host's loop; the
-layer pages keep their details and the new page links them.
+* **`env:nodeflash`** builds nothing of its own. Its script adds custom
+  targets, shown under Project Tasks → nodeflash → Custom:
+  * **Flash all** (1–8) and **Flash node 1** … **Flash node 8**;
+  * **Flash selection**, for the ids in `custom_nodes` (`3`, `1-3,6`).
+  Each builds the selected `nodeN` envs, then writes them one node at a time
+  with `nodeflash.py write`, stopping at the first failure. A plain `upload`
+  fails with a pointer to the targets.
+* **`custom_backup`** (`yes`/`no`): before writing a node, `nodeflash.py read`
+  saves its image to `.pio/nodeflash-backup/node<id>-<timestamp>.bin`.
+* **Ranges from the editor:** `.vscode/tasks.json` runs Flash selection with
+  `-O "custom_nodes=…"` (and `custom_backup`) from VS Code input boxes, via
+  Terminal → Run Task. The sidebar can't take arguments.
+* **Image metadata:** the build puts the node id and version in the image;
+  the script checks them against `nodeflash_info` before writing.
+
+**Files:** `platformio.ini` (`env:nodeflash`), `scripts/pio/nodeflash.py`
+(new), `scripts/nodeflash.py`, the image-metadata build step,
+`.vscode/tasks.json` (new). **Docs:** `system/firmware-build.md`;
+`reference/packets.md` says the node-flash records live in the firmware and
+`nodeflash.py` only, not the host; a new `system/node-update.md`: the update
+end to end, as `system/jobs.md` does for a job. Start it from branch 4b's
+pipeline (diagram, stage table, bottleneck, which CRC covers what) and add
+the script's loop; the layer pages keep their details and the new page links
+them.
 
 **Status:** not started.
 
@@ -928,8 +945,12 @@ layer pages keep their details and the new page links them.
 * **Watchdog:** the node application has none. Its own change: a timeout, a
   feed point in `loop()`, and what a reset mid-move means. A watchdog reset
   lands in the bootloader like any other.
-* **Image metadata:** where the build puts the node id and version so the host
-  can read them from the image file.
+* **Image metadata:** where the build puts the node id and version so the
+  script can read them from the image file. Settled in branch 5.
+* **Host-side update (deferred):** a TS port of `nodeflash.py` in `urumi-host`
+  and an Upload button in the UI, only if nodes must be flashed without
+  PlatformIO. It would add the records to `web/src/packets/`, and the Python
+  and TS tests would share test vectors (a page record, a folded CRC).
 * **Bench check (deferred):** that the NVM controller refuses self-programming writes to
   BOOTCODE, from the bootloader itself. The identity's "UPDI only" rests on it.
 * **Out of this plan:** `BUS_ADDR_MAX` set from `env:pico`'s build flags
