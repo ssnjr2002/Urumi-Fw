@@ -62,6 +62,14 @@ static uint16_t s_excluded = 0;
 
 void rpcSetExcluded(uint16_t ids) { s_excluded = ids; }
 
+static uint16_t s_resets = 0;
+
+uint16_t rpcTakeResets(uint16_t ids) {
+    const uint16_t r = s_resets & ids;
+    s_resets &= ~ids;
+    return r;
+}
+
 RpcResult rpcStart(const RpcRequest* req, uint16_t* idOut) {
     if (req->op != RPC_OP_STEP_DEBUG && req->node <= BUS_ADDR_MAX &&
         (s_excluded & (1u << req->node)) &&
@@ -93,6 +101,8 @@ RpcResult rpcFinish(uint16_t id, RpcReply* out) {
             return RPC_BAD_REPLY;
         }
         s_lastNakReason = (out->result == RPC_NAK) ? out->nakReason : 0;
+        if (s_lastNakReason == NAK_IN_BOOTLOADER && out->node <= BUS_ADDR_MAX)
+            s_resets |= (1u << out->node);
         return out->result;
     }
 }
@@ -144,6 +154,7 @@ const char* rpcResultText(RpcResult r) {
         case NAK_INTENT_MISMATCH:  return "nak intent_mismatch";
         case NAK_BUSY:             return "nak busy";
         case NAK_NO_DATUM:         return "nak no_datum";
+        case NAK_IN_BOOTLOADER:    return "nak in_bootloader";
         default: break;
     }
     // An unknown reason still reports as a nak. Degrading it to "timeout" would

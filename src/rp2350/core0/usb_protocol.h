@@ -232,8 +232,8 @@
 // its tool mounted and zeroed is taken.
 #define MSEG_NACK_TOOL_CHANGE  0x0F
 // A header whose head does not exist, has no A for its tool, or won't map; whose
-// tool's power node is missing, mute or excluded; or a JOB_HDR whose laser node
-// is mute or excluded.
+// tool's power node is missing, down or excluded; or a JOB_HDR whose laser node
+// is down or excluded.
 #define MSEG_NACK_TOOL_UNAVAILABLE 0x10
 // Outside the travel: no work origin keeps a TOOL_HDR's box in range, the current
 // one doesn't, a BEZIER past the work area or the soft range, or the bed mesh

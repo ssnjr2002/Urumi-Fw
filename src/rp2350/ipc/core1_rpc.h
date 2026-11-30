@@ -276,6 +276,10 @@ RpcResult rpcStart(const RpcRequest* req, uint16_t* idOut);
 // Bit n = bus id n is excluded (core0/ops/bus.h).
 void rpcSetExcluded(uint16_t ids);
 
+// The nodes in `ids` that answered a request with NAK_IN_BOOTLOADER since the
+// last take; their bits are cleared (core0/ops/bus.h's busTick).
+uint16_t rpcTakeResets(uint16_t ids);
+
 // Collect the reply to `id`. Never blocks: RPC_PENDING until it arrives, then
 // the reply's result, or RPC_BAD_REPLY if its echo does not match the request.
 // Replies to other ids (late ones to an abandoned request) are discarded.

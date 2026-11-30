@@ -261,7 +261,7 @@ static void acceptJobHdr() {
     if (c.laser.node) {
         const uint16_t bit = 1u << c.laser.node;
         if (busExcluded() & bit) { sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "laser node %u excluded", c.laser.node); return; }
-        if (busMute() & bit)     { sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "laser node %u mute", c.laser.node); return; }
+        if (busDown() & bit)     { sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "laser node %u down", c.laser.node); return; }
     }
     for (uint8_t k = 0; k < 2; k++) {
         if (!axes[k]->softLimits) {
@@ -325,7 +325,7 @@ static const char* powerUnavailable(const CfgPower& p) {
     if (!p.node.id) return nullptr;
     const uint16_t bit = 1u << p.node.id;
     if (busExcluded() & bit) return "excluded";
-    if (busMute() & bit)     return "mute";
+    if (busDown() & bit)     return "down";
     return nullptr;
 }
 

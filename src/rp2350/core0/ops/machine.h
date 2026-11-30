@@ -10,7 +10,7 @@
 // them and clear when the cause goes. Event bits are set by whatever detected
 // them and cleared by `unalarm`.
 enum MachineFault : uint16_t {
-    F_BUS      = 0x0001,   // held: a mute node is not excluded (busDegraded)
+    F_BUS      = 0x0001,   // held: a down node is not excluded (busDegraded)
     F_CONFIG   = 0x0002,   // held: no usable config (machineCfgBlocking)
     F_UNMAPPED = 0x0004,   // held: the slot request is unmet (slotMapComplete)
     F_LATCHED  = 0x0008,   // held: an axis stands on its switch (homingLatched)

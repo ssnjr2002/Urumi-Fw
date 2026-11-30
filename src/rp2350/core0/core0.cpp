@@ -135,7 +135,7 @@ void loop() {
     // rebuilds it from nodeEnabled at the top of the loop below, before anything
     // host-observable runs. nodeEnabled itself is Core 1's — Core 0 must not
     // write it — and the boot sweep below clears it, per node, as each one
-    // confirms its make-safe (ops/bus.h).
+    // confirms its make-safe (busBoot, ops/bus.h).
     // Zeroing the projection here would just assert a value one pass early, and
     // give a derived byte a second writer.
     pauseRequested = false;
@@ -167,7 +167,7 @@ void loop() {
     // ══════════════════════════════════════════════════════════
     Serial.printf("RS485 controller (%d baud)\n", RS485_BAUD);
 
-    busSweep();
+    busBoot();
     if (busDegraded()) machinePublish();   // F_BUS, no map
     else               controllerApplyDefaultMap();
     // The boot sequence is done; the banner above is informational.
@@ -176,6 +176,7 @@ void loop() {
     while (!soft_reset_requested) {
         // Fold in what Core 1 reported BEFORE serving the host.
         observeTick();
+        busTick();         // a node the relay found reset: F_BUS
         hostWatchTick();
         processSerial();
         dataPlaneTick();   // abort a stalled CFG_SET transfer (inter-byte timeout)

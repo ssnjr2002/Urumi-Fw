@@ -50,7 +50,7 @@ static void replyProbeExit(const uint8_t* newMap) {
 // The gate shared by every command here that goes to the bus: Core 1 services
 // channel 1 only after draining the ring, so a request issued mid-stream waits
 // out the whole queue while Core 0 blocks and stops reading serial.
-// A mute node is decided (bus_exclude, or reset) before any map: nothing could
+// A down node is decided (bus_include, bus_exclude, or reset) before any map: nothing could
 // run on one anyway.
 static bool degradedDenies() {
     if (machineFaults() & F_BUS) {
@@ -200,10 +200,30 @@ bool cmdSlotMap(const char* args) {
     return true;
 }
 
-// ── bus_exclude <id> … — run without mute nodes ──────────────────────────────
-// Mute ids only (`err not_mute`). Commands to an excluded node then answer
-// `excluded`, make-safe exempt, until the next sweep. Not state-gated. With no
-// unexcluded mute node left, F_BUS clears and the machine settles unmapped.
+// ── bus_include <id> — restart a node through its bootloader and include it ──
+// A down or excluded id (`err included` otherwise), with nothing running and
+// no context; not under the estop (`err estop`). `ok`, or
+// `err down <reason>` (ops/bus.h): the node is then down, and an excluded id
+// stays excluded. It does not map: an axis is bound by axes_map or unalarm.
+bool cmdBusInclude(const char* args) {
+    char* end;
+    const uint8_t n = parseNode(args, &end);
+    if (!n || *end) { Serial.println("err bad_node"); return true; }
+    if (estopLatched()) { Serial.println("err estop"); return true; }
+    if (busIncluded() & (1u << n)) { Serial.println("err included"); return true; }
+    const BusDown why = busInclude(n);
+    machinePublish();
+    if (why == DOWN_NONE) Serial.println("ok");
+    else                  Serial.printf("err down %s\n", busDownText(why));
+    return true;
+}
+
+// ── bus_exclude <id> … — run without these nodes ─────────────────────────────
+// Included or down ids (`err not_included` otherwise), with nothing running and
+// no context: make-safe, the
+// datum void; an unconfirmed make-safe fences the node's slot. Commands to an
+// excluded node then answer `excluded`, make-safe exempt, until bus_include or
+// the next boot. With no down node left that counts, F_BUS clears.
 bool cmdBusExclude(const char* args) {
     uint16_t ids = 0;
     const char* p = args;
@@ -216,7 +236,7 @@ bool cmdBusExclude(const char* args) {
         while (*p == ' ') p++;
     }
     if (!ids) { Serial.println("err usage"); return true; }
-    if (!busExclude(ids)) { Serial.println("err not_mute"); return true; }
+    if (!busExclude(ids)) { Serial.println("err not_included"); return true; }
     machinePublish();
     Serial.println("ok");
     return true;

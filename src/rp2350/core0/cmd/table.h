@@ -80,6 +80,7 @@ bool cmdLegAbort(const char*);
 bool cmdDummyLeg(const char*);
 bool cmdAxesEnable(const char*);
 bool cmdBusEnable(const char*);
+bool cmdBusInclude(const char*);
 bool cmdBusExclude(const char*);
 bool cmdEnable(const char*);
 bool cmdDisable(const char*);

@@ -40,7 +40,8 @@ struct Snap {
     bool     probed;
     int32_t  pz;
     uint16_t nodeHomed, nodeEnabled;
-    uint16_t buf, mute, excluded, touched;
+    uint16_t buf, down, excluded, touched;
+    uint8_t  downWhy[BUS_ADDR_MAX + 1];
     uint32_t queuedUs;
     uint8_t  expectedSeq;
     int32_t  nodePos[BUS_ADDR_MAX + 1];
@@ -112,7 +113,8 @@ void takeSnap(Snap& s) {
     s.nodeHomed     = originMask();
     s.nodeEnabled   = nodeEnabled;
     s.buf           = getBufCount();
-    s.mute          = busMute();
+    s.down          = busDown();
+    for (uint8_t b = 0; b <= BUS_ADDR_MAX; b++) s.downWhy[b] = busDownReason(b);
     s.excluded      = busExcluded();
     s.touched       = busTouched();
     s.expectedSeq   = dataPlaneExpectedSeq();
@@ -207,6 +209,18 @@ KeyResult fmtNodePos(char* out, size_t n, const Snap& s) {
     return KEY_OK;
 }
 
+// `<id>:<reason>,…`, empty when no node is down.
+KeyResult fmtDown(char* out, size_t n, const Snap& s) {
+    size_t at = 0;
+    out[0] = '\0';
+    for (uint8_t b = 1; b <= BUS_ADDR_MAX && at < n; b++) {
+        if (!(s.down & (1u << b))) continue;
+        at += snprintf(out + at, n - at, "%s%u:%s", at ? "," : "", b,
+                       busDownText((BusDown)s.downWhy[b]));
+    }
+    return KEY_OK;
+}
+
 KeyResult fmtMesh(char* out, size_t n, const Snap& s) {
     if (s.meshFile == MESH_FILE_ABSENT) snprintf(out, n, "flat");
     else if (s.meshFile == MESH_FILE_BAD) snprintf(out, n, "bad");
@@ -293,7 +307,7 @@ const Key kKeys[] = {
     { "homecycle", [](const Snap& s, char* o, size_t n) {
         return s.homeCycle ? fmtU(o, n, s.homeCycle) : KEY_NA; } },
     // Bus ids, bit n = node n (ops/bus.h).
-    { "mute",      [](const Snap& s, char* o, size_t n) { return fmtHex(o, n, s.mute, 3); } },
+    { "down",      [](const Snap& s, char* o, size_t n) { return fmtDown(o, n, s); } },
     { "excluded",  [](const Snap& s, char* o, size_t n) { return fmtHex(o, n, s.excluded, 3); } },
     { "touched",   [](const Snap& s, char* o, size_t n) { return fmtHex(o, n, s.touched, 3); } },
     // Planner blocks queued, and the motion time of those not yet started, µs.
@@ -352,7 +366,7 @@ uint8_t findKey(const char* name, size_t len);
 // A group stands for its keys, in order. Group and key names share one namespace.
 const char* const kStatusKeys[] = {
     "state", "ctx", "homed", "enabled", "head", "tools",
-    "unlocked", "mpos", "wpos", "buf", "busy", "placed", "mute", "excluded", "touched", "mesh",
+    "unlocked", "mpos", "wpos", "buf", "busy", "placed", "down", "excluded", "touched", "mesh",
 };
 struct Group { const char* name; const char* const* keys; uint8_t count; };
 const Group kGroups[] = {

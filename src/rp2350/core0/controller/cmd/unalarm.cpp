@@ -5,12 +5,14 @@
 #include "../../ops/machine.h"
 #include "../../ops/slot_map.h"
 #include "../../ops/axes_map.h"
+#include "../../ops/bus.h"
 #include "../seq/home.h"
 #include "../../../ipc/shared_state.h"
 
 // The event bits' cleanup ran when they were raised, so they just clear. The
 // held bits are fixed in dependency order and the first that cannot be stops
-// it: a mute node is `bus_exclude`'s, then an unmet slot request is retried
+// it: every down node behind F_BUS gets bus_include (one that fails is left to
+// `bus_exclude`), then an unmet slot request is retried
 // once (docs/system/bus.md §5; one from axes_map re-checks its
 // pending axes first). F_LATCHED starts the `recovery` sequence, `ok` once it
 // runs; F_CONFIG has no fix here (a config) and is reported in what is left.
@@ -20,6 +22,11 @@ bool cmdUnalarm(const char*) {
     // unconfirmed.
     if (estopLatched()) { Serial.println("err estop"); return true; }
     faultsClearEvents();
+    if (machineFaults() & F_BUS) {
+        const uint16_t down = busDown() & ~busExcluded();
+        for (uint8_t n = 1; n <= BUS_ADDR_MAX; n++)
+            if (down & (1u << n)) busInclude(n);
+    }
     if (machineFaults() & F_BUS) {
         machinePublish();
         Serial.println("err degraded"); return true;

@@ -60,8 +60,8 @@ static const char* nodesReady(const uint8_t* ids, uint8_t n, const char* notHome
         if (busExcluded() & bit) {
             snprintf(refusal, sizeof refusal, "node %d excluded", id); return refusal;
         }
-        if (busMute() & bit) {
-            snprintf(refusal, sizeof refusal, "node %d mute", id); return refusal;
+        if (busDown() & bit) {
+            snprintf(refusal, sizeof refusal, "node %d down", id); return refusal;
         }
         const RpcResult res = rpcNodeCmd(CMD_ENABLE, id, 0);
         if (res != RPC_OK) {

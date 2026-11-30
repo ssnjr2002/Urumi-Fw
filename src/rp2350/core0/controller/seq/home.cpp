@@ -328,8 +328,8 @@ const char* homeStart(const uint8_t* nodes, uint8_t n, bool only) {
         if (busExcluded() & bit) {
             snprintf(refusal, sizeof refusal, "node %d excluded", id); return refusal;
         }
-        if (busMute() & bit) {
-            snprintf(refusal, sizeof refusal, "node %d mute", id); return refusal;
+        if (busDown() & bit) {
+            snprintf(refusal, sizeof refusal, "node %d down", id); return refusal;
         }
         const RpcResult res = rpcNodeCmd(CMD_ENABLE, id, 0);
         if (res != RPC_OK) {
@@ -415,8 +415,8 @@ const char* recoveryStart(void) {
         if (busExcluded() & bit) {
             snprintf(refusal, sizeof refusal, "node %d excluded", id); return refusal;
         }
-        if (busMute() & bit) {
-            snprintf(refusal, sizeof refusal, "node %d mute", id); return refusal;
+        if (busDown() & bit) {
+            snprintf(refusal, sizeof refusal, "node %d down", id); return refusal;
         }
         const RpcResult res = rpcNodeCmd(CMD_ENABLE, id, 0);
         if (res != RPC_OK) {

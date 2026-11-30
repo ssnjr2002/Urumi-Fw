@@ -1,24 +1,56 @@
 #pragma once
 #include <stdint.h>
 
-// bus.h — the boot sweep and the two masks it leaves: which nodes are mute and
-// which of those the operator has excluded (bit n = bus id n).
+// bus.h — which nodes are on the bus. Two flags per bus id (bit n = id n):
 //
-// Touched is derived, not stored: the node is in nodeEnabled or holds a slot,
-// bound or fenced. Mute: no confirmed make-safe to the sweep, and named by the
-// config or touched. An id nobody expects is an empty address.
+//   down      a failed include, or a node found in its bootloader at runtime;
+//             cleared only by a successful include.
+//   excluded  bus_exclude, and at boot every id not included; cleared by a
+//             successful include. Commands to an excluded node answer
+//             `excluded`, make-safe exempt.
+//
+// Included is neither: only an included node is usable, and nodes join only
+// through busInclude. Touched is derived: the node is in nodeEnabled or holds
+// a slot, bound or fenced; it is what `stop` makes safe.
+//
+// F_BUS (busDegraded): a node down, not excluded, and named by the config or
+// touched.
 
-// Make safe every bus id, rebuild `mute` from the answers and clear `excluded`.
-// The boot sequence only, after Core 1 is released.
-void busSweep(void);
+// Why a node is down; DOWN_NONE when it is not.
+enum BusDown : uint8_t {
+    DOWN_NONE = 0,
+    DOWN_TIMEOUT,       // no answer: absent, unplugged, or no identity
+    DOWN_NO_IMAGE,      // the bootloader NAKed RUN
+    DOWN_CRASH,         // back in its bootloader after a good RUN
+    DOWN_RESET,         // found in its bootloader at runtime
+    DOWN_UNSUPPORTED,   // NAKed ENTER_BOOT: an application older than the bootloader
+};
 
-// True while a mute node is not excluded: F_BUS.
-bool busDegraded(void);
+const char* busDownText(BusDown d);
 
-uint16_t busMute(void);
-uint16_t busExcluded(void);
-uint16_t busTouched(void);
+// Boot sequence, after Core 1 is released: include every node the config names
+// and every touched node that was included; ENTER_BOOT every other touched
+// node; exclude every other id.
+void busBoot(void);
 
-// Exclude mute nodes. Returns false, changing nothing, if a bit in `ids` is not
-// mute. Commands to an excluded node answer `excluded`, make-safe exempt.
+// Restart node `n` through its bootloader and include it: GET_TYPE; an
+// application is made safe and sent to ENTER_BOOT; then RUN (up to three) and
+// make-safe. Returns DOWN_NONE when included, else the reason it is now down;
+// an excluded id stays excluded. The caller checks `n` is down or excluded and
+// the bus is free.
+BusDown busInclude(uint8_t n);
+
+// Exclude included or down nodes: make-safe (a slot is fenced if unconfirmed),
+// datum void. Returns false, changing nothing, if a bit in `ids` is neither.
 bool busExclude(uint16_t ids);
+
+// Fold in nodes the relay found in their bootloader (down, `reset`); when
+// F_BUS rises, tear down what runs. Each main-loop pass.
+void busTick(void);
+
+bool     busDegraded(void);
+uint16_t busDown(void);
+uint16_t busExcluded(void);
+uint16_t busIncluded(void);
+uint16_t busTouched(void);
+BusDown  busDownReason(uint8_t n);
