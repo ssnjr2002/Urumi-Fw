@@ -387,9 +387,9 @@ pio run -e <env> -t upload
 ```
 
 The env decides how: `upload_protocol` (`serialupdi` for the nodes,
-`picotool` for the controller) and `upload_port`. Some envs set `upload_port` to a COM port on the
-machine they were written on; on another machine, override it with
-`--upload-port` or edit the env.
+`picotool` for the controller) and `upload_port`. Every uploadable env
+carries its `upload_port` commented out, so PlatformIO finds the port itself;
+uncomment it and set the port, or pass `--upload-port`, to pick one.
 
 A node needs its bootloader first, once per board:
 
