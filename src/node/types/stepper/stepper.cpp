@@ -212,7 +212,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
             // The ack is the status, taken after the bind: slot, position and
             // energised in one reply, which a separate read could not promise
             // across a reboot.
-            reply[0] = NODE_ID;
+            reply[0] = g_nodeId;
             reply[1] = CMD_ENGAGE;
             uint8_t n = buildNodeStatus(&reply[3]);
             reply[2] = n;
@@ -224,7 +224,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
             // payload [state]: 1 = laser on, 0 = off.
             if (len < 5) return false;             // [id][cmd][1][state][crc]
             digitalWrite(HAL_LASER_PIN, pkt[3] ? HIGH : LOW);
-            reply[0] = NODE_ID;
+            reply[0] = g_nodeId;
             reply[1] = CMD_LASER;
             reply[2] = 0;
             *replyLen = 4;
@@ -276,7 +276,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
             }
 
             // The ack is the status, taken after the arm.
-            reply[0] = NODE_ID;
+            reply[0] = g_nodeId;
             reply[1] = CMD_HOME_LEG;
             uint8_t n = buildNodeStatus(&reply[3]);
             reply[2] = n;
@@ -324,7 +324,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
                 }
             }
             // Already there: nothing armed, and the ack's NODE_FLAG_LEG is clear.
-            reply[0] = NODE_ID;
+            reply[0] = g_nodeId;
             reply[1] = CMD_PARK_LEG;
             uint8_t n = buildNodeStatus(&reply[3]);
             reply[2] = n;
@@ -336,7 +336,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
             // and the datum stay good. Guarded: halting an idle pulser would
             // re-run the last leg's finish.
             if (legActive) legHalt();
-            reply[0] = NODE_ID;
+            reply[0] = g_nodeId;
             reply[1] = CMD_LEG_ABORT;
             uint8_t n = buildNodeStatus(&reply[3]);
             reply[2] = n;

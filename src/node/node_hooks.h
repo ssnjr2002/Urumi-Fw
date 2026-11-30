@@ -6,6 +6,7 @@
 // link. See docs/system/nodes.md §5.
 #pragma once
 #include <stdint.h>
+#include "protocol.h"     // g_nodeId, MAX_PACKET_LEN
 
 // A NODE_TYPE_* constant (common.h), for CMD_GET_TYPE and the status.
 uint8_t node_type(void);

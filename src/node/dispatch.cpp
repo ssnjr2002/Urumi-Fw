@@ -11,7 +11,7 @@
 // Reply convention: reply[] holds [id][cmd][payloadLen][payload…]; replyLen
 // counts through the trailing CRC slot, which sendCommandPacket fills in.
 static void replyAck(uint8_t cmd, uint8_t* reply, uint8_t* replyLen) {
-    reply[0] = NODE_ID;
+    reply[0] = g_nodeId;
     reply[1] = cmd;
     reply[2] = 0;
     *replyLen = 4;
@@ -21,7 +21,7 @@ static void replyAck(uint8_t cmd, uint8_t* reply, uint8_t* replyLen) {
 // carries what was refused and why. Also used by the types (node_hooks.h).
 void node_reply_nak(uint8_t cmd, uint8_t reason, uint8_t* reply,
                     uint8_t* replyLen) {
-    reply[0] = NODE_ID;
+    reply[0] = g_nodeId;
     reply[1] = CMD_NAK;
     reply[2] = 2;
     reply[3] = cmd;
@@ -57,12 +57,12 @@ static bool handleGenericCommand(const uint8_t* pkt, uint8_t* reply,
                                  uint8_t* replyLen) {
     switch (pkt[1]) {                    // pkt[1] = cmdId
         case CMD_PING:
-            reply[0] = NODE_ID; reply[1] = CMD_PONG; reply[2] = 0;
+            reply[0] = g_nodeId; reply[1] = CMD_PONG; reply[2] = 0;
             *replyLen = 4;
             return true;
 
         case CMD_GET_TYPE:
-            reply[0] = NODE_ID; reply[1] = CMD_GET_TYPE; reply[2] = 1;
+            reply[0] = g_nodeId; reply[1] = CMD_GET_TYPE; reply[2] = 1;
             reply[3] = node_type();
             *replyLen = 5;
             return true;
@@ -74,7 +74,7 @@ static bool handleGenericCommand(const uint8_t* pkt, uint8_t* reply,
                 ovf  = busOvfCount;
             }
             const uint16_t v[3] = { ferr, ovf, busCrcCount };
-            reply[0] = NODE_ID; reply[1] = CMD_BUS_STATS;
+            reply[0] = g_nodeId; reply[1] = CMD_BUS_STATS;
             reply[2] = CMD_BUS_STATS_REPLY_LEN;
             for (uint8_t i = 0; i < 3; i++) {
                 reply[3 + 2 * i] = (uint8_t)(v[i] >> 8);
@@ -100,7 +100,7 @@ static bool handleGenericCommand(const uint8_t* pkt, uint8_t* reply,
 
         case CMD_MAKE_SAFE: {
             node_make_safe();
-            reply[0] = NODE_ID;
+            reply[0] = g_nodeId;
             reply[1] = CMD_MAKE_SAFE;
             uint8_t n = buildNodeStatus(&reply[3]);
             reply[2] = n;
@@ -111,7 +111,7 @@ static bool handleGenericCommand(const uint8_t* pkt, uint8_t* reply,
         case CMD_DATUM_SET: {
             // The reply carries the counter the datum refers to.
             g_nodeFlags |= NODE_FLAG_DATUM;
-            reply[0] = NODE_ID;
+            reply[0] = g_nodeId;
             reply[1] = CMD_DATUM_SET;
             uint8_t n = buildNodeStatus(&reply[3]);
             reply[2] = n;
@@ -120,11 +120,18 @@ static bool handleGenericCommand(const uint8_t* pkt, uint8_t* reply,
         }
 
         case CMD_NODE_STATUS: {
-            reply[0] = NODE_ID;
+            reply[0] = g_nodeId;
             reply[1] = CMD_NODE_STATUS;
             uint8_t n = buildNodeStatus(&reply[3]);
             reply[2] = n;                        // payload length
             *replyLen = 3 + n + 1;               // header + payload + CRC slot
+            return true;
+        }
+
+        case CMD_ENTER_BOOT: {
+            extern bool g_enterBoot;
+            g_enterBoot = true;
+            replyAck(CMD_ENTER_BOOT, reply, replyLen);
             return true;
         }
 
@@ -133,22 +140,23 @@ static bool handleGenericCommand(const uint8_t* pkt, uint8_t* reply,
     }
 }
 
-// Route a checked command to its handler, staging the reply into `reply` (at
-// least MAX_PACKET_LEN). Returns replyLen, 0 if unhandled. Shared by the bus
-// (dispatchCommand) and the debug console, so both run the same handlers.
-uint8_t routeCommand(const uint8_t* pkt, uint8_t len, uint8_t* reply) {
+// Route a checked command to its handler, staging the reply into `reply`.
+// Returns replyLen, 0 if unhandled.
+static uint8_t routeCommand(const uint8_t* pkt, uint8_t len, uint8_t* reply) {
     uint8_t replyLen = 0;
     bool handled = handleGenericCommand(pkt, reply, &replyLen);
     if (!handled)
         handled = node_handle_command(pkt, len, reply, &replyLen);
     return handled ? replyLen : 0;
 }
-// Called by loop() once the id and CRC have passed.
-void dispatchCommand(const uint8_t* pkt, uint8_t len, bool broadcast) {
+// Runs a frame whose id and CRC have passed, from the bus or the console, and
+// stages its reply in `reply` (at least MAX_PACKET_LEN). Returns replyLen
+// through the CRC slot, 0 for no reply.
+uint8_t dispatchCommand(const uint8_t* pkt, uint8_t len, bool broadcast,
+                        uint8_t* reply) {
     // A broadcast runs only if the command is on the allowlist.
-    if (broadcast && !cmdAllowsBroadcast(pkt[1])) return;
+    if (broadcast && !cmdAllowsBroadcast(pkt[1])) return 0;
 
-    uint8_t reply[MAX_PACKET_LEN];
     uint8_t replyLen = routeCommand(pkt, len, reply);
 
     // Unhandled → NAK, so a node that refuses can be told from one that is not
@@ -157,6 +165,5 @@ void dispatchCommand(const uint8_t* pkt, uint8_t len, bool broadcast) {
         node_reply_nak(pkt[1], NAK_UNSUPPORTED, reply, &replyLen);
 
     // Never answer a broadcast: every node would transmit at once.
-    if (replyLen && !broadcast)
-        sendCommandPacket(reply, replyLen);
+    return broadcast ? 0 : replyLen;
 }

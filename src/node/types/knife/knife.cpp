@@ -80,7 +80,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
             // [dest][cmd][len=1][state][crc]
             if (len < 5) return false;
             oscSet(pkt[3] != 0);
-            reply[0] = NODE_ID; reply[1] = CMD_KNIFE_OSC; reply[2] = 0;
+            reply[0] = g_nodeId; reply[1] = CMD_KNIFE_OSC; reply[2] = 0;
             *replyLen = 4;
             return true;
         }
@@ -88,7 +88,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
             // [dest][cmd][len=1][duty 0..100][crc]
             if (len < 5) return false;
             blowerSet(pkt[3]);
-            reply[0] = NODE_ID; reply[1] = CMD_KNIFE_BLOWER; reply[2] = 0;
+            reply[0] = g_nodeId; reply[1] = CMD_KNIFE_BLOWER; reply[2] = 0;
             *replyLen = 4;
             return true;
         }

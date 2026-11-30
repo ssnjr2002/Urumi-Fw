@@ -192,7 +192,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
                 servoWriteAngle(idx, angle);
             }
             servoUpdateLed();
-            reply[0] = NODE_ID; reply[1] = CMD_SERVO_SET; reply[2] = 0;
+            reply[0] = g_nodeId; reply[1] = CMD_SERVO_SET; reply[2] = 0;
             *replyLen = 4;
             return true;
         }
@@ -201,7 +201,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
             if (len < 5) return false;
             if (pkt[3]) ssrStart();
             else        ssrStop();
-            reply[0] = NODE_ID; reply[1] = CMD_SSR_SET; reply[2] = 0;
+            reply[0] = g_nodeId; reply[1] = CMD_SSR_SET; reply[2] = 0;
             *replyLen = 4;
             return true;
         }
@@ -231,7 +231,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
             // which is what makes probe_map's type verification free (§5.3): the
             // same pass that disengages every node proves the id called a vacuum
             // is a vacuum.
-            reply[0] = NODE_ID;
+            reply[0] = g_nodeId;
             reply[1] = CMD_ENGAGE;
             uint8_t n = buildNodeStatus(&reply[3]);
             reply[2]  = n;
@@ -242,7 +242,7 @@ bool node_handle_command(const uint8_t* pkt, uint8_t len,
         case CMD_SWITCH_GET: {
             // [dest][cmd][len=0][crc] → reply [id][cmd][1][level][crc]
             uint8_t level = digitalRead(HAL_VACUUM_SWITCH_PIN) ? 1 : 0;
-            reply[0] = NODE_ID; reply[1] = CMD_SWITCH_GET; reply[2] = 1;
+            reply[0] = g_nodeId; reply[1] = CMD_SWITCH_GET; reply[2] = 1;
             reply[3] = level;
             *replyLen = 5;
             return true;

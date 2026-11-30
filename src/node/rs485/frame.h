@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 #include "rs485/rs485.h"         // cmdQueue + framing state + MAX_* (via protocol.h)
-                                 // NODE_ID comes from the -DNODE_ID build flag.
+                                 // g_nodeId is read from the boot section (main.cpp).
 
 // Accumulate one command byte (9th bit already known to be 1) into cmdQueue.
 // Every frame is counted to its end, `3 + len + 1` bytes, including one that is
@@ -24,7 +24,7 @@ static inline void frame_command_byte(uint8_t b) {
     rxIdx++;
 
     // First byte is the destination node id.
-    if (rxIdx == 1 && b != NODE_ID && b != 0xFF) discardCmd = true;
+    if (rxIdx == 1 && b != g_nodeId && b != 0xFF) discardCmd = true;
 
     // [id][cmd][len][payload…][crc]
     if (rxIdx < 4 || rxIdx != 3u + p.data[2] + 1u) return;

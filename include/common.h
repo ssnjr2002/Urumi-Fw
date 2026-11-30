@@ -33,6 +33,9 @@
 #define BUS_SILENCE_MS   1000
 #define BUS_KEEPALIVE_MS (BUS_SILENCE_MS / 3)
 
+#define CMD_NODE_STATUS 0x03 // no payload; reply = status payload (below)
+#define CMD_DATUM_SET   0x0A // no payload; sets NODE_FLAG_DATUM, replies status payload
+
 // ─── NAK reasons ─────────────────────────────────────────────────────────────
 #define NAK_UNSUPPORTED 0x01  // this node does not implement that opcode
 #define NAK_BAD_TOKEN   0x02  // session token mismatch; no node sends it
@@ -41,19 +44,21 @@
                                   // CMD_PARK_LEG: on the switch
 #define NAK_BUSY        0x05  // a leg is already running
 #define NAK_NO_DATUM    0x06  // CMD_PARK_LEG: NODE_FLAG_DATUM is clear
+#define NAK_IN_BOOTLOADER    0x07  // an application command reached the bootloader
+#define NAK_BOOT_BAD_CRC     0x08  // CMD_BOOT_COMMIT: the folded CRC does not match
+#define NAK_BOOT_NO_IMAGE    0x09  // CMD_BOOT_RUN: no valid trailer, or the CRC fails
+#define NAK_BOOT_NO_IDENTITY 0x0A  // CMD_BOOT_RUN: identity is BOOT_ID_NONE
 
 // ─── Status flags ────────────────────────────────────────────────────────────
 // The status payload is [node_type][flags][type's tail…] (docs/system/nodes.md).
 #define NODE_FLAG_ENABLED 0x01  // energised
 #define NODE_FLAG_DATUM   0x02  // counting without a break since CMD_DATUM_SET
-#define CMD_DATUM_SET 0x23  // no payload; sets NODE_FLAG_DATUM, replies status payload
 #define NODE_FLAG_LIMIT   0x04  // refusing stream steps: switch pressed or latched
 #define NODE_FLAG_LEG     0x08  // a leg is running or its answer is not ready
 
 // ─── Stepper commands ────────────────────────────────────────────────────────
 #define CMD_ENGAGE   0x20   // stepper: payload [slot] 0..3, 0xFF = disengage; ack = status payload
 #define CMD_LASER    0x21   // stepper (-DNODE_HAS_LASER only): payload [state 0/1]; NAK elsewhere
-#define CMD_NODE_STATUS 0x22 // any type; no payload; reply = status payload (above)
 
 // ─── Legs (docs/system/nodes.md §8) ──────────────────────────────────────────
 // CMD_HOME_LEG: one seek, retract or sweep.
@@ -103,10 +108,20 @@
 #define CMD_KNIFE_OSC    0x12  // payload: [state(0=off, 1=on)]; ACK echoes cmd
 #define CMD_KNIFE_BLOWER 0x13  // payload: [duty(0..100 %)]; ACK echoes cmd
 
+// ─── Bootloader commands (0x80–0x8F) ──────────────────────────────────────────
+// Multi-byte fields big-endian. An application NAKs CMD_BOOT_* NAK_UNSUPPORTED.
+#define CMD_ENTER_BOOT      0x80  // application: ack, then software reset
+#define CMD_BOOT_INFO       0x81  // reply [id][version][trailer ok][length u32][crc u32]
+#define CMD_BOOT_INVALIDATE 0x82  // wipes the trailer; RUN refuses until COMMIT
+#define CMD_BOOT_WRITE      0x83  // [addr u32][data…]; a page's last chunk erases and writes it
+#define CMD_BOOT_COMMIT     0x84  // [length u32][crc u32]; writes the trailer on a match
+#define CMD_BOOT_READ       0x85  // [addr u32][n]; reply [addr u32][data…]
+#define CMD_BOOT_RUN        0x86  // ack and jump, or NAK; broadcast: no reply
+
 // The only commands either side broadcasts. Each must be idempotent and useful
 // with no answer.
 static inline bool cmdAllowsBroadcast(uint8_t cmd) {
-    return cmd == CMD_DISABLE || cmd == CMD_ENABLE;
+    return cmd == CMD_DISABLE || cmd == CMD_ENABLE || cmd == CMD_BOOT_RUN;
 }
 
 // ─── Node types (CMD_GET_TYPE) ───────────────────────────────────────────────
@@ -114,6 +129,7 @@ static inline bool cmdAllowsBroadcast(uint8_t cmd) {
 #define NODE_TYPE_STEPPER  0x01
 #define NODE_TYPE_VACUUM   0x02
 #define NODE_TYPE_KNIFE_OSC 0x03  // oscillating (drag/tangential) knife controller
+#define NODE_TYPE_BOOT     0x04  // any node, in its bootloader
 
 // CRC-8, reflected, poly 0x8C, init 0x00, no final xor. Table in flash on AVR.
 #ifdef __AVR__
