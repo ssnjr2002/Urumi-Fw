@@ -906,7 +906,7 @@ host ──USB──► Core 0 ──RPC + page buffer──► Core 1 ──RS4
   * **A bus power cut restarts every node;** each is found down `reset` at
     its next relay, and `bus_include` brings it back.
 
-### Branch 5: `feature/host-node-update`
+### Branch 5: `feature/nodeflash`
 
 **Type:** feature. **Depends on:** branch 4b.
 
@@ -925,12 +925,13 @@ host ──USB──► Core 0 ──RPC + page buffer──► Core 1 ──RS4
 * **Ranges from the editor:** `.vscode/tasks.json` runs Flash selection with
   `-O "custom_nodes=…"` (and `custom_backup`) from VS Code input boxes, via
   Terminal → Run Task. The sidebar can't take arguments.
-* **Image metadata:** the build puts the node id and version in the image;
-  the script checks them against `nodeflash_info` before writing.
+* **Identity check:** before writing, the node's `id` and `type` from
+  `nodeflash_info` must match the env's `custom_node_id` and `-DNODE_TYPE`.
+  No metadata goes in the image: the application has no version, and a
+  wrong-id image already fails the folded CRC at `RUN`.
 
 **Files:** `platformio.ini` (`env:nodeflash`), `scripts/pio/nodeflash.py`
-(new), `scripts/nodeflash.py`, the image-metadata build step,
-`.vscode/tasks.json` (new). **Docs:** `system/firmware-build.md`;
+(new), `scripts/nodeflash.py`, `.vscode/tasks.json` (new). **Docs:** `system/firmware-build.md`;
 `reference/packets.md` says the node-flash records live in the firmware and
 `nodeflash.py` only, not the host; a new `system/node-update.md`: the update
 end to end, as `system/jobs.md` does for a job. Start it from branch 4b's
@@ -945,8 +946,8 @@ them.
 * **Watchdog:** the node application has none. Its own change: a timeout, a
   feed point in `loop()`, and what a reset mid-move means. A watchdog reset
   lands in the bootloader like any other.
-* **Image metadata:** where the build puts the node id and version so the
-  script can read them from the image file. Settled in branch 5.
+* **Image metadata:** not needed while nodes are flashed from their envs
+  (branch 5). An application version, if one is wanted, is its own change.
 * **Host-side update (deferred):** a TS port of `nodeflash.py` in `urumi-host`
   and an Upload button in the UI, only if nodes must be flashed without
   PlatformIO. It would add the records to `web/src/packets/`, and the Python
