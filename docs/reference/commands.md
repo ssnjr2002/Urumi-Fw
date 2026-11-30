@@ -4,10 +4,10 @@ Every text command the controller answers: every row of its command tables
 (`kCommands` and `kControllerCommands` in
 `src/rp2350/core0/control_plane.cpp`), and every key `get` reads.
 
-**Checked against `edd9880`.** To see what may have drifted since:
+**Checked against `d50b174`.** To see what may have drifted since:
 
 ```bash
-git diff edd9880 -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
+git diff d50b174 -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
 ```
 
 Strings are written as the [notation](../README.md#notation) says. Binary
@@ -32,6 +32,7 @@ Each form of a command gets its own synopsis line.
 | [Reads](#reads) | `ping`, `?`, `get`, `cfg`, `pingnode`, `busstat`, `nodestat`, `nodepos`, `vac_switch` |
 | [Lifecycle](#lifecycle) | `stop`, `unstop`, `unalarm`, `reset`, `uncfg`, `seqreset` |
 | [Bus and nodes](#bus-and-nodes) | `bus_include`, `bus_exclude`, `bus_enable`, `axes_enable`, `enable`, `disable`, `makesafe`, `slot_map`, `axes_map` |
+| [Node flash](#node-flash) | `nodeflash`, `nodeflash_info`, `nodeflash_invalidate`, `nodeflash_commit`, `nodeflash_end` |
 | [Peripherals](#peripherals) | `vac_servo`, `vac_pump`, `knife_osc`, `knife_blower`, `laser` |
 | [Motion primitives](#motion-primitives) | `step`, `line`, `bez`, `hallscan` |
 | [Homing](#homing) | `home`, `leg`, `leg_abort`, `dummy_leg`, `setorigin`, `home_end` |
@@ -68,7 +69,7 @@ A line whose first word is in neither table answers `err unknown`.
 | `bad_reply` | an answer that doesn't parse |
 | `pending` | the exchange hasn't finished |
 | `excluded` | the node is excluded (`bus_exclude`); nothing was sent |
-| `nak <reason>` | the node refused: `unsupported`, `bad_token`, `bad_arg`, `intent_mismatch`, `busy`, `no_datum`; `in_bootloader`: the node is in its bootloader, so it has reset, and is now down (`reset`) |
+| `nak <reason>` | the node refused: `unsupported`, `bad_token`, `bad_arg`, `intent_mismatch`, `busy`, `no_datum`; `in_bootloader`: the node is in its bootloader, so it has reset, and is now down (`reset`); from the bootloader, `bad_crc`: the image doesn't match `nodeflash_commit`'s CRC, `no_image`: no valid image to run, `no_identity`: the node has no bus id |
 
 ### Refusals
 
@@ -120,11 +121,14 @@ are described in [system/controller.md](../system/controller.md#admission).
 | `sequence` | nothing running, no e-stop latched, no context open, and no fault but a held limit latch |
 | `context` | no e-stop latched |
 | `clear` | nothing running and no context open |
+| `nodeflash` | the node-flash context is open |
 
 "Running" is a leg, a jog or an unpaused job's motion, or a sequence; `busy`
 (`get`, `STATUS_RSP`) says whether something is. The
-contexts are a job, a probe session and a homing session; inside a probe or
-homing session only `any`, `read` and the commands flagged for it are admitted.
+contexts are a job, a probe session, a homing session and the node-flash
+context; inside a probe or homing session only `any`, `read` and the commands
+flagged for it are admitted, and inside the node-flash context only `any`,
+`read` and `nodeflash`.
 
 | Flag | Adds |
 | --- | --- |
@@ -203,8 +207,8 @@ n (or head n, for `unlocked`), whether mapped or not.
 
 | Key | Value | `-` when |
 | --- | --- | --- |
-| `state` | 0 IDLE, 2 ESTOP, 3 ALARM, 5 HOMING, 6 PROBING, 7 JOGGING, 8 TRAVERSE, 9 JOB | |
-| `ctx` | 0 IDLE, 1 JOB, 2 PROBE, 3 HOMING | |
+| `state` | 0 IDLE, 2 ESTOP, 3 ALARM, 5 HOMING, 6 PROBING, 7 JOGGING, 8 TRAVERSE, 9 JOB, 10 NODEFLASH | |
+| `ctx` | 0 IDLE, 1 JOB, 2 PROBE, 3 HOMING, 4 NODEFLASH | |
 | `enabled` | mask: nodes energised | |
 | `homed` | mask: nodes holding an origin | |
 | `faults` | the fault mask, as `STATUS_RSP` (e.g. `0x0004`) | |
@@ -623,6 +627,120 @@ reads it.
 - as `slot_map`
 
 **Runs:** `write`, `bare read`, `probe`; a config
+
+---
+
+## Node flash
+
+The node-flash context holds one node in its bootloader so the host can read
+or write its application, with the records in
+[packets.md](packets.md#node-flash). The state is NODEFLASH while it is open.
+Inside, a bus read (`nodestat`, `pingnode`, …) answers `err bad_state`, and
+so do `bus_include` and `bus_exclude`, for any node.
+
+The context closes on `nodeflash_end`, an `ABORT`, `stop`, or 10 s with no
+node-flash command or record while no page is moving; `get` doesn't count. A fault doesn't close it. On
+close the node's exclusion goes back to what it was on open:
+
+| On open, the node was | On close |
+| --- | --- |
+| included, or down | included again, as `bus_include`: restarted, its datum void; if that fails it is down, `no_image` for a node left without an image |
+| excluded | still excluded, in its bootloader |
+| included or down, and the close is `stop` | down `reset`, with no bus traffic under the e-stop; `bus_include` it after `unstop` |
+
+### nodeflash
+
+```
+nodeflash <id>
+```
+
+Opens the context on one node, from IDLE or ALARM. The node is made safe and
+excluded, its datum void, then sent to its bootloader if it isn't there. ALARM
+is admitted for the node a bad image left down.
+
+**Replies:**
+
+- `ok`: open
+- `node <id> timeout`: the node didn't reach its bootloader; the context stays
+  closed and the node's exclusion is as it was
+- `err bad_node`
+
+**Runs:** `context`; IDLE or ALARM, no context open
+
+### nodeflash_info
+
+```
+nodeflash_info
+```
+
+The bootloader's identity and the image its trailer describes.
+
+**Replies:**
+
+- `ok id=<id> version=<n> valid=<0|1> len=<bytes> crc=<hex> type=<type>`:
+  `valid` 1 when the trailer is there and the image's CRC matches it; `crc`
+  eight hex digits
+- `node <id> <result>`
+- `err busy`: pages are moving
+- `err usage`
+
+**Runs:** `nodeflash`
+
+### nodeflash_invalidate
+
+```
+nodeflash_invalidate
+```
+
+Wipes the node's trailer: the node won't run its application until a
+`nodeflash_commit`. Writing a page does the same.
+
+**Replies:**
+
+- `ok`
+- `node <id> <result>`
+- `err busy`: pages are moving
+- `err usage`
+
+**Runs:** `nodeflash`
+
+### nodeflash_commit
+
+```
+nodeflash_commit <len> <crc>
+```
+
+Checks the image the node holds and writes its trailer. `<len>` is the
+image's bytes from the application's start; `<crc>` its CRC32 over the node's
+id, the application's start address as u32 little-endian, then the image.
+Either number is decimal, or hex with `0x`.
+
+**Replies:**
+
+- `ok`: the trailer is written and the image matches it
+- `node <id> nak bad_crc`: it doesn't match; the node won't run
+- `node <id> nak bad_arg`: a length of 0 or past the application's space
+- `node <id> <result>`
+- `err busy`: pages are moving
+- `err usage`
+
+**Runs:** `nodeflash`
+
+### nodeflash_end
+
+```
+nodeflash_end
+```
+
+Closes the context, dropping a page still moving, and puts the node's
+exclusion back as it was on open (the table above).
+
+**Replies:**
+
+- `ok`
+- `err usage`
+
+**Runs:** `nodeflash`
 
 ---
 

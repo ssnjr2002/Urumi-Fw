@@ -1,9 +1,9 @@
 # Bus
 
-**Checked against `edd9880`.** To see what may have changed since:
+**Checked against `d50b174`.** To see what may have changed since:
 
 ```bash
-git diff edd9880 -- include/common.h src/rp2350/core1/bus/ src/rp2350/core1/rpc_server.cpp src/rp2350/core1/core1.cpp src/rp2350/core0/ops/bus.cpp src/rp2350/core0/ops/slot_map.cpp src/rp2350/core0/ops/axes_map.cpp src/rp2350/core0/ops/position.cpp src/node/rs485/ src/node/main.cpp src/node/dispatch.cpp
+git diff d50b174 -- include/common.h src/rp2350/core1/bus/ src/rp2350/core1/rpc_server.cpp src/rp2350/core1/core1.cpp src/rp2350/core0/ops/bus.cpp src/rp2350/core0/ops/slot_map.cpp src/rp2350/core0/ops/axes_map.cpp src/rp2350/core0/ops/position.cpp src/node/rs485/ src/node/main.cpp src/node/dispatch.cpp
 ```
 
 Commands, replies and code names are written as the
@@ -313,8 +313,12 @@ are big-endian.
 
 ### Answers
 
-The controller sends a frame and waits up to 20 ms for one from that id
-(`receivePacket()`). The answer is one of:
+The controller sends a frame and waits for one from that id
+(`receivePacket()`): 20 ms (`RESPONSE_TIMEOUT_MS`), or the request's own wait
+(`RpcRequest.timeoutMs`) where a node takes longer, as for node flash (§6).
+It keeps a frame of up to 259 bytes (`BUS_FRAME_MAX`), the most a length byte
+allows; one whose payload doesn't fit the caller's buffer is dropped like a
+bad one. The answer is one of:
 
 | Answer | Means | RPC result |
 | --- | --- | --- |
@@ -347,21 +351,24 @@ into which nodes are energised (`nodeEnabled`, [cores](cores.md) §5).
 the wire ([cores](cores.md)).
 
 * **Stream bytes** from the step emitters and the debug step burst.
-* **Command frames** for each RPC request: a node command, or the probe leg's
-  polls.
+* **Command frames** for each RPC request: a node command, the probe leg's
+  polls, or a node-flash page op's chunks.
 * **The keep-alive** and **the e-stop sweep** (§6).
 
 **The bus to Core 1:** the answer to a command frame, and the probe vacuum's
 answer to a stream byte.
 
 **Core 0 to the bus,** through the RPC: the slot map, the axes map, includes,
-and every node command. Core 0 owns which node is in which slot; Core 1
-only sends what it is asked.
+every node command, and node-flash pages through a page buffer the two cores
+share. Core 0 owns which node is in which slot; Core 1 only sends what it is
+asked.
 
 **The host to Core 0:** `slot_map`, `axes_map`, `makesafe`, `bus_include`,
 `bus_exclude`,
 `bus_enable`, `pingnode`, `nodestat`, `busstat`
-([commands](../reference/commands.md), Bus and nodes).
+([commands](../reference/commands.md), Bus and nodes); the `nodeflash`
+commands ([commands](../reference/commands.md#node-flash)) and the
+node-flash records ([packets](../reference/packets.md#node-flash)).
 
 ## 6. Lifecycle
 
@@ -431,12 +438,51 @@ or energy. A reset seen only by Core 1's own traffic (the e-stop sweep, the
 probe leg's poll), or between relays during a stream, is caught later, by the
 next relay or the datum witness.
 
+### Node flash
+
+The host reads or writes a node's application through its bootloader while
+the node-flash context is open on it ([controller](controller.md) §5).
+
+**Open** (`nodeflash <id>`, `busFlashOpen()`): Core 0 records whether the
+node was excluded, excludes it (make-safe, datum void), and lifts it from
+Core 1's exclusion mask, as an include does. It then sends `CMD_ENTER_BOOT`
+unless the node already answers `NODE_TYPE_BOOT`, and waits for the
+bootloader. A node that doesn't get there leaves the context closed and its
+exclusion as it was.
+
+**Pages.** A page op moves one 512-byte page between a slot of the shared
+page buffer (`nodeflashPages`) and the node, as one RPC request
+(`RPC_OP_NODEFLASH_WRITE`, `RPC_OP_NODEFLASH_READ`). Core 1 splits it into
+chunks of 240, 240 and 32 bytes (`NODEFLASH_CHUNK`), each a `CMD_BOOT_WRITE`
+or `CMD_BOOT_READ` frame waiting up to 50 ms:
+
+* **A write** is acked when the node acks its last chunk, which follows the
+  page's erase and write. A failed chunk fails the page, and the page is
+  sent again whole: the node takes a page's chunks only in order, so a resent
+  middle chunk would be refused.
+* **A read** retries a failed chunk up to three times; reading changes
+  nothing. Each answer must echo the address and carry the bytes asked for.
+* **A failure** names the chunk's offset, so the host is told the address.
+
+Core 0 holds two pages, one on the bus and one waiting; the host is held
+back past that ([packets](../reference/packets.md#node-flash)). The node's
+flash sets the pace, about 36 ms a page written; a read runs at about
+48 KB/s. `nodeflash_commit` waits up to 1.5 s for the node's CRC over its
+image, `nodeflash_invalidate` 100 ms for its trailer's erase.
+
+**Close** (`busFlashClose()`) puts the node's exclusion back as it was on
+open. A node excluded then stays excluded, in its bootloader. One included or
+down then is included again (`busInclude()`), which runs it, or leaves it
+down `no_image` if it has no image. Under an e-stop the close sends nothing:
+such a node is marked down `reset`, to be included after `unstop`.
+
 ### E-stop
 
 1. **Core 0**, at `stop`, fences every bound slot (`slotFenceAllBound()`):
    the sweep's answers stay on Core 1, so Core 0 cannot know which nodes let
    go.
-2. **Core 1** sends one broadcast disable, so every node starts stopping at
+2. **Core 1** first ends a node-flash page op at its next chunk, then sends
+   one broadcast disable, so every node starts stopping at
    once, then make-safe to each id in turn (`busStopAll()`), clearing a node's
    energised bit only on its confirmation. Then it sets the e-stop swept
    (`estopSwept`) ([cores](cores.md) §3).
@@ -468,6 +514,8 @@ bound. The next engage, or a status read, finds it.
 | The slot request | `slotReq` | `slot_map`, `axes_map`, `makesafe`; the soft reset forgets it | `slotMapComplete()`, the retry |
 | The axes request, pending axes | `axesReqAt()`, `axesReqPending()` | `axes_map`, `select`, the default map, `makesafe` | the axes map, `axes_map` |
 | Which nodes are energised | `nodeEnabled` | Core 1, from confirmed answers ([cores](cores.md)) | Core 0 |
+| The node-flash page buffer | `nodeflashPages` | Core 0 for a page to write, Core 1 for a page read; one page op at a time, each slot touched by one core while an op names it | the other core |
+| The node-flash node and its exclusion on open | `nodeflashTarget()`, `busFlashOpen()` | Core 0, on open | Core 0, on close |
 | Down, excluded | `busDown()`, `busDownReason()`, `busExcluded()` | includes, `busTick()`; `bus_exclude` | the bus fault, the RPC's refusal, `get down` |
 | Nodes found reset | `rpcTakeResets()` | Core 1, on `NAK_IN_BOOTLOADER` | `busTick()` |
 | Last sent | `takeSent()` | every write to the port | the keep-alive |
@@ -504,6 +552,19 @@ bound. The next engage, or a status read, finds it.
   for broadcast cannot take effect through one.
 * **Broadcast disable before the serial sweep.** Every node starts stopping at
   once; the sweep behind it is what confirms, and gates ALARM.
+* **Node flash goes through Core 1's RPC, a page per request.** Core 1 stays
+  the bus's only owner: it feeds the nodes' silence timer and carries the
+  e-stop sweep and make-safe. Rejected: Core 0 driving the bus itself while
+  idle, which buys no speed, since the bus is serial and the node blocks for
+  each page's write.
+* **A page per request, through a shared buffer,** so the RPC's request and
+  reply keep their size. Rejected: the page in the request, which would grow
+  every request for one kind.
+* **Two pages held, the ACK after the write.** The node's flash is the
+  bottleneck, so a deeper window buys nothing; an ACK after the write means
+  an acked page is on the node.
+* **The context restores the exclusion it found.** Rejected: always including
+  the node on close, which would run a node the operator had excluded.
 * **The map lives on Core 0.** It is the host's word, so it sits with the
   host's side; Core 1 sends single engages and knows nothing of maps. The map
   is not in the status reply: the host wrote it, and the fault carries whether
@@ -516,9 +577,10 @@ bound. The next engage, or a status read, finds it.
 | `include/common.h` | the wire contract both sides build from: baud, commands, NAK reasons, flags, the status payload, the broadcast allowlist, the CRC |
 | `src/rp2350/core1/bus/uart_9bit.pio`, `RS485Bus.*` | the controller's 9-bit port |
 | `src/rp2350/core1/bus/packet.*` | frames, answers, broadcast, the e-stop sweep |
-| `src/rp2350/core1/rpc_server.cpp` | one node transaction per RPC request |
+| `src/rp2350/core1/rpc_server.cpp` | one node transaction per RPC request; node-flash page ops |
+| `src/rp2350/core0/ops/nodeflash.*` | the node-flash context and its page ops' driver |
 | `src/rp2350/core1/core1.cpp` | the keep-alive, the e-stop sweep's order |
-| `src/rp2350/core0/ops/bus.*` | the boot, include and exclude, down and excluded |
+| `src/rp2350/core0/ops/bus.*` | the boot, include and exclude, down and excluded, node flash's open and close |
 | `src/rp2350/core0/ops/slot_map.*` | the slot request and its apply |
 | `src/rp2350/core0/ops/axes_map.*` | the axes request, the type checks |
 | `src/rp2350/core0/ops/position.*` | the slot table, the fence, the axis views |

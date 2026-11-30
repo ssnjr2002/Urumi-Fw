@@ -5,10 +5,10 @@ records the host sends, the replies the controller sends back, and how the
 two share one serial stream with the text commands of
 [commands.md](commands.md).
 
-**Checked against `edd9880`.** To see what may have drifted since:
+**Checked against `d50b174`.** To see what may have drifted since:
 
 ```bash
-git diff edd9880 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
+git diff d50b174 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
 ```
 
 The controller's side is `src/rp2350/core0/usb_protocol.h`; the host's,
@@ -34,18 +34,21 @@ The host reads the controller's replies the same way (`demux.ts`): a reply
 magic starts a fixed-length reply, any other byte a text line.
 
 `0xB3` is two records: `CJOG_STOP` from the host, `CFG_ACK` from the
-controller. Each side reads only the other's, so they never meet.
+controller. Each side reads only the other's, so they never meet. `0xAB` is
+`NODEFLASH_READ_END` from the controller; from the host it was an older
+record, retired, and is read as text.
 
 ### Records
 
-Every record is little-endian, magic first. The job stream's records, `CJOG`
-and `STATUS_RSP` end in a CRC8 over every byte before it; the short replies,
-the one-byte records and the config headers have none.
+Every record is little-endian, magic first. The job stream's records, `CJOG`,
+`STATUS_RSP` and the node-flash records end in a CRC8 over every byte before
+it; the short replies, the one-byte records and the config headers have
+none.
 
 | CRC | Polynomial | Init | Used by |
 | --- | --- | --- | --- |
-| CRC8 | `0x8C`, reflected | `0x00`, no final XOR | the job stream, `CJOG`, `STATUS_RSP` |
-| CRC32 | `0xEDB88320`, reflected | `0xFFFFFFFF`, final XOR `0xFFFFFFFF` | the config payload |
+| CRC8 | `0x8C`, reflected | `0x00`, no final XOR | the job stream, `CJOG`, `STATUS_RSP`, node flash |
+| CRC32 | `0xEDB88320`, reflected | `0xFFFFFFFF`, final XOR `0xFFFFFFFF` | the config payload, a node-flash read's range |
 
 A record started and not finished within 50 ms is dropped with no reply; a
 config transfer stalled for 2 s is refused with `CFG_NACK_TIMEOUT`.
@@ -75,12 +78,16 @@ resends from the oldest unconfirmed record. On `NACK_PAUSED`,
 `NACK_TOOL_CHANGE` or `NACK_NO_RESUME` it holds, and resends when the job can
 take records again. Any other NACK ends the session.
 
+`NODEFLASH_PAGE` uses the same seq, `expectedSeq` and ACK, with its own rule
+for when the ACK comes ([Node flash](#node-flash)).
+
 ### Which check refuses first
 
 A complete record is checked in this order; the first that fails answers.
 
 1. The CRC: `NACK_CRC` (`JOG_NACK` with `NACK_CRC` for `CJOG`).
-2. `CJOG` leaves here for its own checks ([Continuous jog](#continuous-jog)).
+2. `CJOG` leaves here for its own checks ([Continuous jog](#continuous-jog)),
+   and so do `NODEFLASH_PAGE` and `NODEFLASH_READ` ([Node flash](#node-flash)).
 3. An abort under way: `NACK_ABORTING` until the machine is IDLE.
 4. A job holding for a tool change: `NACK_TOOL_CHANGE`, except a header while
    it waits for the tool.
@@ -93,17 +100,18 @@ A complete record is checked in this order; the first that fails answers.
 
 | Record | Bytes | Layout | Sent for |
 | --- | --- | --- | --- |
-| `ACK` `0xAA` | 3 | `[0xAA] [expectedSeq] [0]` | the job stream and `SEQRESET` |
-| `NACK` `0xBC` | 4 to 52 | `[0xBC] [reason] [len] [text] [CRC8]` | the job stream |
+| `ACK` `0xAA` | 3 | `[0xAA] [expectedSeq] [0]` | the job stream, `NODEFLASH_PAGE` and `SEQRESET` |
+| `NACK` `0xBC` | 4 to 52 | `[0xBC] [reason] [len] [text] [CRC8]` | the job stream and node flash |
 | `JOG_ACK` `0xB6` | 1 | `[0xB6]` | a continuous jog started |
 | `JOG_NACK` `0xB7` | 2 | `[0xB7] [reason]` | a continuous jog refused |
 
-`ACK` and `NACK` answer only the job stream, `JOG_ACK` and `JOG_NACK` only
-the continuous jog, so neither reads the other's reply as its own.
+`ACK` and `NACK` answer only the job stream and node flash, which never run
+at once; `JOG_ACK` and `JOG_NACK` only the continuous jog, so neither reads
+the other's reply as its own.
 
 A `NACK`'s text is `len` bytes of ASCII, at most 48, naming the check that
 failed: `y high, tool 1`, `head 1 z`, `chamber 9`. It is there only on a
-reason that ends the job; on the others `len` is 0. It is for a person to
+reason that ends the job or the transfer; on the others `len` is 0. It is for a person to
 read: a program matches the reason, never the words. The CRC8 covers every
 byte before it. `0xBB`, an older `NACK` of 3 bytes with a detail byte in
 place of the text, is retired and never sent.
@@ -116,13 +124,13 @@ place of the text, is retired and never sent.
 | Reason | Code | Text | Means | Sent for |
 | --- | --- | --- | --- | --- |
 | `NACK_CRC` | `0x01` | no | the CRC8 doesn't match | every record with one |
-| `NACK_FULL` | `0x02` | no | the planner queue is full; resend later | `BEZIER` |
+| `NACK_FULL` | `0x02` | no | the planner queue, or both node-flash slots, are full; resend later | `BEZIER`, `NODEFLASH_PAGE` |
 | `NACK_PAUSED` | `0x04` | no | the job is paused or pausing | the job stream |
 | `NACK_BAD_STATE` | `0x06` | yes | the machine is in the wrong state for it | every record |
 | `NACK_ABORTING` | `0x07` | no | an abort is under way; resend once IDLE | the job stream |
 | `NACK_BAD_CURVE` | `0x08` | yes | the curve fails its checks | `BEZIER` |
 | `NACK_MIXED_AXES` | `0x0A` | — | directions in more than one axis set | `CJOG` |
-| `NACK_BUSY` | `0x0B` | no | a step or sequence holds the machine, or a jog the ring: `get busy`; resend later | `JOB_HDR`, `CJOG` |
+| `NACK_BUSY` | `0x0B` | no | a step or sequence holds the machine, or a jog the ring: `get busy`; resend later; a node-flash read while pages move | `JOB_HDR`, `CJOG`, `NODEFLASH_READ` |
 | `NACK_TOOL_LIST` | `0x0C` | yes | a tool preflight already declared, or one it never declared | `TOOL_HDR` |
 | `NACK_TOOL_UNKNOWN` | `0x0D` | yes | a tool id the config doesn't have | `TOOL_HDR`, `LAYER_HDR` |
 | `NACK_TOOL_CHANGE` | `0x0F` | no | the job holds for a tool change; the header was not taken | the job stream |
@@ -131,8 +139,9 @@ place of the text, is retired and never sent.
 | `NACK_NOT_HOMED` | `0x12` | yes | an axis it needs isn't homed, or a head's Z or A has no origin | `JOB_HDR`, `TOOL_HDR`, `CJOG` |
 | `NACK_NO_CONFIG` | `0x13` | yes | no valid config, or the config lacks a value this needs: `softLimits`, limits, a feed, the axis | every record |
 | `NACK_ORDER` | `0x14` | yes | a record out of the job's order | the job stream |
-| `NACK_BAD_FIELD` | `0x15` | yes | a field out of range or malformed | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR`, `CJOG` |
+| `NACK_BAD_FIELD` | `0x15` | yes | a field out of range or malformed | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR`, `CJOG`, `NODEFLASH_PAGE`, `NODEFLASH_READ` |
 | `NACK_NO_RESUME` | `0x16` | no | resuming, the `LAYER_HDR` doesn't name where the job stopped (`get resume_layer resume_record`) | `LAYER_HDR` |
+| `NACK_NODE` | `0x17` | yes | the node refused a page or didn't answer; the text is the address and the bus result, such as `0x01200 nak bad_arg` | `NODEFLASH_PAGE`, `NODEFLASH_READ` |
 
 `0x03`, `0x05`, `0x09` and `0x0E` are unused.
 
@@ -268,7 +277,9 @@ How the planner checks and runs a piece is in
 
 `[0xA9]`, one byte, no reply. Stops the job: the machine brakes, lifts and
 goes IDLE, which status shows. Until then every job-stream record answers
-`NACK_ABORTING`. It also ends an open contour.
+`NACK_ABORTING`. It also ends an open contour. In the node-flash context it
+closes the context instead, as `nodeflash_end` does
+([Node flash](#node-flash)).
 
 ### `SEQRESET`
 
@@ -325,7 +336,7 @@ key ([commands.md](commands.md#get)).
 | Bytes | Field | Type | Means | Key |
 | --- | --- | --- | --- | --- |
 | 0 | magic | u8 | `0xBA` | |
-| 1 | state | u8 | 0 IDLE, 2 ESTOP, 3 ALARM, 5 HOMING, 6 PROBING, 7 JOGGING, 8 TRAVERSE, 9 JOB | `state` |
+| 1 | state | u8 | 0 IDLE, 2 ESTOP, 3 ALARM, 5 HOMING, 6 PROBING, 7 JOGGING, 8 TRAVERSE, 9 JOB, 10 NODEFLASH | `state` |
 | 2 | reason | u8 | the state's reason (below); 0 in other states | `job`, `jogging`, `homing`, `probing` |
 | 3–4 | faults | u16 | the fault mask (below) | `faults` |
 | 5–6 | enabled | u16 | bit n: bus node n enabled | `enabled` |
@@ -336,7 +347,7 @@ key ([commands.md](commands.md#get)).
 | 28–29 | buf | u16 | planner blocks queued | `buf` |
 | 30–31 | layer | u16 | the layer of the record the job is running; `0xFFFF` with no job | |
 | 32–35 | record | u32 | that record; 0 with no job | |
-| 36 | context | u8 | 0 IDLE, 1 JOB, 2 PROBE, 3 HOMING | `ctx` |
+| 36 | context | u8 | 0 IDLE, 1 JOB, 2 PROBE, 3 HOMING, 4 NODEFLASH | `ctx` |
 | 37 | flags | u8 | bit 0 busy: a step or sequence runs, so a command that needs nothing running answers `err busy`; a paused job's parked ring isn't running. Bit 1 placed: the job is in PLACE with `place set` standing | `busy`, `placed` |
 | 38 | CRC8 | u8 | | |
 
@@ -369,6 +380,97 @@ expected.
 `0xA0`, `0xA3`, `0xA4`, `0xA6` and `0xA7` are older status layouts, retired and never
 sent. A reader expecting another layout fails on its magic rather than
 misread the frame.
+
+## Node flash
+
+Reads and writes a node's application flash, through its bootloader, while
+the node-flash context is open on it: `nodeflash <id>` opens it,
+`nodeflash_end` closes it ([commands.md](commands.md#nodeflash)). Outside
+the context each record answers `NACK_BAD_STATE`, its text the state's name.
+
+| Record | Magic | Direction | Bytes |
+| --- | --- | --- | --- |
+| `NODEFLASH_PAGE` | `0xBD` | host to controller | 520 |
+| `NODEFLASH_READ` | `0xBE` | host to controller | 10 |
+| `NODEFLASH_DATA` | `0xBF` | controller to host | 518 |
+| `NODEFLASH_READ_END` | `0xAB` | controller to host | 6 |
+
+Addresses are the node's flash addresses. A page is 512 bytes, the node's
+flash page, and every address and length is a whole number of pages.
+
+### `NODEFLASH_PAGE`
+
+| Bytes | Field | Type | Means |
+| --- | --- | --- | --- |
+| 0 | magic | u8 | `0xBD` |
+| 1 | — | u8 | 0 |
+| 2 | seq | u8 | as the job stream's |
+| 3–6 | address | u32 | the page's address |
+| 7–518 | data | u8 × 512 | the page |
+| 519 | CRC8 | u8 | |
+
+* **The ACK comes when the node has written the page,** not when the
+  controller has it. The controller holds two pages, one on the bus and one
+  waiting, so a host keeps at most two unconfirmed; a third answers
+  `NACK_FULL`.
+* **The seq** works as the job stream's, counted from the pages already
+  waiting: a page with another seq is a resend, answered with an ACK of the
+  unchanged `expectedSeq` and not written again. Send `SEQRESET` before the
+  first page, not while pages wait.
+* **A node failure** answers `NACK_NODE` and drops the page waiting behind
+  it. The host resends from the oldest unconfirmed page; a page always
+  rewrites whole.
+* **The first page written wipes the node's trailer,** so the node won't run
+  until `nodeflash_commit` checks the image and writes it again.
+
+| Refusal (`NACK`) | When |
+| --- | --- |
+| `NACK_CRC` | the CRC8 doesn't match |
+| `NACK_BAD_STATE` | the node-flash context isn't open |
+| `NACK_BAD_FIELD` | the address isn't a whole number of pages; text `address` |
+| `NACK_FULL` | two pages already wait, or a read is running |
+| `NACK_NODE` | the node refused the page or didn't answer: an address outside the application, such as the trailer's page, or a node that lost power |
+
+### `NODEFLASH_READ`
+
+| Bytes | Field | Type | Means |
+| --- | --- | --- | --- |
+| 0 | magic | u8 | `0xBE` |
+| 1–4 | start | u32 | the first page's address |
+| 5–8 | length | u32 | bytes, a whole number of pages, not 0 |
+| 9 | CRC8 | u8 | |
+
+No seq and no ACK. The controller answers one `NODEFLASH_DATA` per page, in
+address order, then `NODEFLASH_READ_END`; on a failure, a `NACK_NODE` in
+place of the rest.
+
+| Refusal (`NACK`) | When |
+| --- | --- |
+| `NACK_CRC` | the CRC8 doesn't match |
+| `NACK_BAD_STATE` | the node-flash context isn't open |
+| `NACK_BAD_FIELD` | a start or length not a whole number of pages, or a length of 0; text `range` |
+| `NACK_BUSY` | pages are being written or another read runs |
+| `NACK_NODE` | the node refused or didn't answer: a range past the end of its flash |
+
+### `NODEFLASH_DATA`
+
+| Bytes | Field | Type | Means |
+| --- | --- | --- | --- |
+| 0 | magic | u8 | `0xBF` |
+| 1–4 | address | u32 | the page's address |
+| 5–516 | data | u8 × 512 | the page |
+| 517 | CRC8 | u8 | |
+
+### `NODEFLASH_READ_END`
+
+| Bytes | Field | Type | Means |
+| --- | --- | --- | --- |
+| 0 | magic | u8 | `0xAB` |
+| 1–4 | crc32 | u32 | CRC32 of every byte the read's `NODEFLASH_DATA` carried |
+| 5 | CRC8 | u8 | |
+
+`crc32` checks the read end to end. A written image is checked by the node
+itself, at `nodeflash_commit`.
 
 ## Config
 

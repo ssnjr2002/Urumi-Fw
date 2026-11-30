@@ -1,9 +1,9 @@
 # Controller
 
-**Checked against `edd9880`.** To see what may have changed since:
+**Checked against `d50b174`.** To see what may have changed since:
 
 ```bash
-git diff edd9880 -- src/rp2350/core0/ops/machine.h src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/sequence.h src/rp2350/core0/ops/sequence.cpp src/rp2350/core0/ops/runner.h src/rp2350/core0/ops/runner.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/ipc/shared_state.h
+git diff d50b174 -- src/rp2350/core0/ops/machine.h src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/sequence.h src/rp2350/core0/ops/sequence.cpp src/rp2350/core0/ops/runner.h src/rp2350/core0/ops/runner.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/ipc/shared_state.h
 ```
 
 Commands, replies, status keys and code names are written as the
@@ -106,7 +106,7 @@ faults, e-stop latch     override everything
       step               what moves now
 ```
 
-* **Context:** IDLE, JOB, PROBE or HOMING.
+* **Context:** IDLE, JOB, PROBE, HOMING or NODEFLASH.
 * **Sequence:** a command's work, as a series of steps: `home`, `recovery`,
   `goto`, `tool change`, `place`, and the one-step `leg` and `traverse`.
 * **Step:** LEGS (node legs), RING (planner motion) or WAIT.
@@ -116,7 +116,7 @@ Each is in §5. Three rules hold them together:
 * **Ownership goes down.** Closing or aborting a level tears down the levels
   below it: closing a context aborts its sequence, aborting a sequence cuts
   its step. A step never checks its owner.
-* **Contexts never nest.** PROBE and HOMING open only from IDLE.
+* **Contexts never nest.** PROBE, HOMING and NODEFLASH open only from IDLE.
 * **A sequence has no context of its own:** it runs in the one it started in.
   A sequence never starts another.
 
@@ -192,6 +192,9 @@ The teardown (`machineTeardown()`) runs on `stop` and on every event fault, top 
    * JOB closes at once on an e-stop (the sweep drops the ring). Otherwise its
      abort starts: Core 1 brakes and drops the ring, the controller queues one
      lift, and the context closes once that has drained.
+   * NODEFLASH closes on an e-stop, with no bus traffic: its node is marked
+     down rather than started again. An event fault leaves it open: it may
+     have opened under ALARM, and nothing in it moves.
    * A jog in IDLE is stopped.
 4. **Publish.**
 
@@ -221,6 +224,8 @@ Each pass, in order:
 
    **The bus** (`busTick()`) follows: a node a relay found in its bootloader
    goes down (`reset`), and if that raises `F_BUS`, what runs is torn down.
+   **The node-flash watch** (`nodeflashTick()`) closes the NODEFLASH context
+   after 10 s with no node-flash command or record while no page moves.
    **The host watch** (`hostWatchTick()`) then marks the host lost when DTR
    is down or nothing arrived for 3 s in a job ([jobs](jobs.md) §6).
 2. **The host's input** (`processSerial()`). Every waiting USB byte: a binary
@@ -232,7 +237,9 @@ Each pass, in order:
    * continuous jog: stops a jog whose packets stopped for 150 ms (the
      deadman), and starts one that waited for the ring to empty;
    * drops a record half-received for 50 ms; the host resends it;
-   * answers a config transfer stalled for 2 s with a NACK.
+   * answers a config transfer stalled for 2 s with a NACK;
+   * node flash: starts the next page op, and answers one that ended: an ACK
+     for a written page, a page of a read, the read's end, or a NACK.
 4. **One leg's poll** (`runnerTick()`, §5, Step).
 5. **The live sequence's next move** (`sequenceTick()`, §5, Sequence).
 6. **Starting the `tool change` sequence** (`toolChangeTick()`) once the job has
@@ -253,6 +260,7 @@ asks the levels instead. The first rule that matches wins:
 | --- | --- |
 | e-stop latched, not yet swept | ESTOP (2) |
 | e-stop latched and swept | ALARM (3) |
+| the NODEFLASH context | NODEFLASH (10) |
 | a `home` or `recovery` sequence | HOMING (5) |
 | a `goto` sequence | JOGGING (7) |
 | a `tool change` or `place` sequence | JOB (9) |
@@ -280,6 +288,12 @@ A context (`machineContext`) is held between commands; IDLE is the absence of th
 | JOB | the first record (`JOB_HDR`), from IDLE | `cancel` at rest; an abort, once its lift has drained; an e-stop; an event fault |
 | PROBE | `probe_map` | `probe_end`; an e-stop; an event fault |
 | HOMING | the first raw seek, retract or sweep `leg` | `setorigin`; `home_end`; an e-stop; an event fault |
+| NODEFLASH | `nodeflash <id>`, from IDLE or ALARM | `nodeflash_end`; `ABORT`; an e-stop; 10 s without node-flash traffic |
+
+NODEFLASH holds one node in its bootloader for the host to read or write its
+application ([bus](bus.md) §6). It moves nothing, so a fault doesn't close
+it, and it may open under ALARM: a node a bad image left down raises
+`F_BUS`, and this is its way back.
 
 Inside JOB, the job's reason (`jobReason`) says where the job is: preflight, placement
 (`JOB.PLACE`), buffering, running, holding, paused, dwelling before a plunge,
@@ -385,13 +399,15 @@ The kind also says what the command becomes:
 | `write` | an instant change: a setting, a switch, a binding | nothing running, the e-stop swept or not latched, and the context IDLE, a paused job, or a manual context whose flag the row carries | `set`, `save`, `select`, `wzero`, `enable`, `laser`, `setorigin`, `reset` |
 | `step` | one step, with no sequence; a `leg` outside PROBE becomes a one-step `leg` or `traverse` sequence | nothing running, no e-stop latched, not in a job | `jog`, `line`, `bez`, `leg` |
 | `sequence` | a sequence | nothing running, no e-stop latched, the context IDLE, no fault but `F_LATCHED` | `home`, `goto`, `mount`, `unmount` |
-| `context` | a context opened or closed, by the handler's rules | no e-stop latched | `probe_map`, `probe_end`, `home_end`, `pause`, `cancel`, `place` |
+| `context` | a context opened or closed, by the handler's rules | no e-stop latched | `probe_map`, `probe_end`, `home_end`, `pause`, `cancel`, `place`, `nodeflash` |
 | `clear` | faults or the latch cleared | nothing running, the context IDLE | `unalarm`, `unstop`, `bus_include`, `bus_exclude` |
+| `nodeflash` | a relay to the NODEFLASH context's node, or its close | the NODEFLASH context open | `nodeflash_info`, `nodeflash_invalidate`, `nodeflash_commit`, `nodeflash_end` |
 
 Flags on a row widen its kind:
 
 * Inside PROBE or HOMING only `any`, `read` and the rows flagged for that
-  context are admitted.
+  context are admitted; inside NODEFLASH only `any`, `read` and `nodeflash`.
+  A bus read checks that the bus is free itself, so it is refused there too.
 * In `JOB.TOOL_WAIT`, rows flagged `tool wait` are admitted when nothing runs
   and no e-stop is latched, whatever their kind; in `JOB.PLACE`, rows flagged
   `place`.
@@ -405,7 +421,7 @@ in [commands](../reference/commands.md).
 
 | Value | In code | Written by | Read by |
 | --- | --- | --- | --- |
-| The context | `machineContext` | the module that owns it: the planner queue opens JOB and `cancel` or an abort closes it, under `plannerLock`; the probe module opens and closes PROBE; the homing module opens HOMING on the first raw leg, `setorigin` and `home_end` close it; the teardown closes any | admission, the published state, Core 1 (it runs the job's ring only while JOB is open) |
+| The context | `machineContext` | the module that owns it: the planner queue opens JOB and `cancel` or an abort closes it, under `plannerLock`; the probe module opens and closes PROBE; the homing module opens HOMING on the first raw leg, `setorigin` and `home_end` close it; the node-flash module opens and closes NODEFLASH; the teardown closes any but NODEFLASH, which it closes only on an e-stop | admission, the published state, Core 1 (it runs the job's ring only while JOB is open) |
 | The job's reason | `jobReason` | Core 0 for what it decides at rest (preflight, tool change, placement, the landing in PAUSED); Core 1 for what it decides from the ring (running, holding, aborting) | admission, the published state, the data plane |
 | The live sequence | `sequenceStart()` | its command starts it; it ends itself, or the teardown aborts it | the loop (`sequenceTick()`), admission, the published state |
 | The live step | | not stored: read from its owners (§5, Step) | admission, the published state |
@@ -437,6 +453,10 @@ in [commands](../reference/commands.md).
 * **Admission is a column of the table.** The kind's rule runs before the
   handler; only argument checks stay in handlers. Rejected: a state check in
   each handler, which is how the matrix and the code drifted.
+* **Node flash is a context.** Admission then holds every other activity off
+  for its length and `get state` shows it. A fault doesn't close it, since it
+  must open under the ALARM a bad image causes. Rejected: a flag on IDLE,
+  which every other kind's rule would have to learn.
 * **Ends are posted, never called back.** The runner's mailbox is read on the
   loop's tick by the one reader, the live sequence; an aborted step clears it,
   so no end outlives its step.
@@ -466,6 +486,8 @@ All under `src/rp2350/`:
 | `core0/ops/observe.cpp` | Core 1's facts |
 | `core0/ops/position.cpp` | origins, and reading the node's datum witness on bind |
 | `core0/ops/homing.*`, `traverse.*`, `probe.*` | the homing context and legs, traverse legs, the probe context |
+| `core0/ops/nodeflash.*` | the NODEFLASH context and its page ops |
+| `core0/cmd/nodeflash.cpp` | the `nodeflash` commands |
 | `core0/controller/seq/` | the `home`, `recovery`, `goto`, `tool change` and `place` sequences, the default map |
 | `core0/controller/cmd/unalarm.cpp` | `unalarm` |
 | `core0/cmd/lifecycle.cpp` | `stop`, `unstop`, `reset`, `pause`, `cancel` |
