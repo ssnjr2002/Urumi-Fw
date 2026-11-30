@@ -11,8 +11,8 @@
 
 // ─── USB Wire Packets ─────────────────────────────────────────────────────────
 // 0xAB (MicroSegment), 0xAC (tool packet), 0xAE (jog burst) and 0xA2 (the
-// LAYER_HDR with a plunge scale k) are retired;
-// the data plane drops them as unknown bytes.
+// LAYER_HDR with a plunge scale k) are retired host → Pico; the data plane
+// drops them as unknown bytes. 0xAB now carries NODEFLASH_READ_END, Pico → host.
 
 // BEZIER record (62 bytes, little-endian, floats in work mm at the tip):
 //   [0]      magic = 0xAD
@@ -82,6 +82,35 @@
 // plunging tool p ≤ 0 or p − t > maxOvercut.
 #define LAYER_HDR_MAGIC       0xA1
 #define LAYER_HDR_PACKET_SIZE 20
+
+// ─── Node flash (the NODEFLASH context) ──────────────────────────────────────
+// NODEFLASH_PAGE (520 bytes, host → Pico): one page of the target's flash.
+// Sequenced like a BEZIER; its cumulative ACK advances once the node has
+// written it, so at most NODEFLASH_SLOTS are outstanding (MSEG_NACK_FULL past
+// that). A node failure is MSEG_NACK_NODE; the page behind it is dropped.
+//   [0]       magic = 0xBD
+//   [1]       0
+//   [2]       seq
+//   [3..6]    address u32, page-aligned
+//   [7..518]  data
+//   [519]     CRC8 over [0..518]
+// NODEFLASH_READ (10 bytes, host → Pico): read a page-aligned range. Not
+// sequenced: answered by one NODEFLASH_DATA per page, then NODEFLASH_READ_END,
+// or a MSEG_NACK_NODE NACK in place of the rest.
+//   [0] magic = 0xBE, [1..4] start u32, [5..8] length u32, [9] CRC8 over [0..8]
+// NODEFLASH_DATA (518 bytes, Pico → host):
+//   [0] magic = 0xBF, [1..4] address u32, [5..516] data, [517] CRC8 over [0..516]
+// NODEFLASH_READ_END (6 bytes, Pico → host). 0xAB was the retired MicroSegment,
+// host → Pico only:
+//   [0] magic = 0xAB, [1..4] CRC-32 of the range, [5] CRC8 over [0..4]
+#define NODEFLASH_PAGE_MAGIC     0xBD
+#define NODEFLASH_PAGE_SIZE      520
+#define NODEFLASH_READ_MAGIC     0xBE
+#define NODEFLASH_READ_SIZE      10
+#define NODEFLASH_DATA_MAGIC     0xBF
+#define NODEFLASH_DATA_SIZE      518
+#define NODEFLASH_READ_END_MAGIC 0xAB
+#define NODEFLASH_READ_END_SIZE  6
 
 // Inter-byte timeout for a half-received BEZIER or jog packet. A whole
 // packet arrives in microseconds over USB CDC, so a gap this long means the
@@ -254,3 +283,6 @@
 // A LAYER_HDR in JOB.PAUSED not naming where the job stopped. The host holds;
 // the status carries the resume point.
 #define MSEG_NACK_NO_RESUME    0x16
+// A NODEFLASH page or read the node refused or didn't answer. The text gives
+// the address and the bus result: `0x01200 nak bad_arg`.
+#define MSEG_NACK_NODE         0x17

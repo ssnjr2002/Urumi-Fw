@@ -71,6 +71,12 @@ static const Cmd kCommands[] = {
     { "probe_end",    cmdProbeEnd,    K_CONTEXT | K_IN_PROBE },
     { "setprobe",     cmdSetProbe,    K_WRITE },
     { "unprobe",      cmdUnprobe,     K_ANY },
+    // nodeflash.cpp
+    { "nodeflash",            cmdNodeflash,           K_CONTEXT },
+    { "nodeflash_info",       cmdNodeflashInfo,       K_NODEFLASH },
+    { "nodeflash_invalidate", cmdNodeflashInvalidate, K_NODEFLASH },
+    { "nodeflash_commit",     cmdNodeflashCommit,     K_NODEFLASH },
+    { "nodeflash_end",        cmdNodeflashEnd,        K_NODEFLASH },
 };
 
 static const Cmd kControllerCommands[] = {

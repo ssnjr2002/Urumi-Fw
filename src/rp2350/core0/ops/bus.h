@@ -44,6 +44,15 @@ BusDown busInclude(uint8_t n);
 // datum void. Returns false, changing nothing, if a bit in `ids` is neither.
 bool busExclude(uint16_t ids);
 
+// The node-flash context's target (ops/nodeflash.h). Open records whether `n`
+// was excluded, excludes it, lifts it from the RPC exclusion mask, and brings
+// it into its bootloader; false if it doesn't get there, the masks restored.
+// Close puts the exclusion back: an excluded id stays excluded; an included or
+// down one is included again, restarting it, or with `quiet` (the estop, no
+// bus traffic) is marked down `reset` for the operator to include.
+bool busFlashOpen(uint8_t n, bool* wasExcluded);
+void busFlashClose(uint8_t n, bool wasExcluded, bool quiet);
+
 // Fold in nodes the relay found in their bootloader (down, `reset`); when
 // F_BUS rises, tear down what runs. Each main-loop pass.
 void busTick(void);

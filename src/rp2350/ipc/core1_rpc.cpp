@@ -155,6 +155,9 @@ const char* rpcResultText(RpcResult r) {
         case NAK_BUSY:             return "nak busy";
         case NAK_NO_DATUM:         return "nak no_datum";
         case NAK_IN_BOOTLOADER:    return "nak in_bootloader";
+        case NAK_BOOT_BAD_CRC:     return "nak bad_crc";
+        case NAK_BOOT_NO_IMAGE:    return "nak no_image";
+        case NAK_BOOT_NO_IDENTITY: return "nak no_identity";
         default: break;
     }
     // An unknown reason still reports as a nak. Degrading it to "timeout" would
@@ -470,6 +473,27 @@ RpcResult rpcProbeLegStart(const ProbeLegReq* rq, uint16_t* idOut) {
     a[17] = rq->confirmPolls;
     a[18] = rq->retryLimit;
     a[19] = rq->retract;
+    return rpcStart(&req, idOut);
+}
+
+uint8_t nodeflashPages[NODEFLASH_SLOTS][NODEFLASH_PAGE];
+
+RpcResult rpcNodeflashStart(uint8_t op, uint8_t node, uint8_t slot,
+                            uint32_t addr, uint16_t timeoutMs, uint16_t* idOut) {
+    if ((op != RPC_OP_NODEFLASH_WRITE && op != RPC_OP_NODEFLASH_READ) ||
+        slot >= NODEFLASH_SLOTS || node > BUS_ADDR_MAX || addr % NODEFLASH_PAGE)
+        return RPC_BAD_REPLY;
+    RpcRequest req = {};
+    req.op        = op;
+    req.cmd       = (op == RPC_OP_NODEFLASH_WRITE) ? CMD_BOOT_WRITE : CMD_BOOT_READ;
+    req.node      = node;
+    req.timeoutMs = timeoutMs;
+    req.argLen    = 5;
+    req.args[0]   = slot;
+    req.args[1]   = (uint8_t)(addr >> 24);
+    req.args[2]   = (uint8_t)(addr >> 16);
+    req.args[3]   = (uint8_t)(addr >>  8);
+    req.args[4]   = (uint8_t)(addr);
     return rpcStart(&req, idOut);
 }
 

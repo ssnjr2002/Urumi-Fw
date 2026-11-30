@@ -45,6 +45,7 @@ enum MachineState : uint8_t {
     STATE_JOGGING  = 7,   // planner jog motion; never pauses
     STATE_TRAVERSE = 8,   // node legs outside a context (core0/ops/traverse.cpp)
     STATE_JOB      = 9,   // the job context, with its jobReason
+    STATE_NODEFLASH = 10, // the node-flash context (core0/ops/nodeflash.cpp)
 };
 
 // What is held between commands; written by Core 0 only, by the context's own
@@ -55,6 +56,7 @@ enum MachineContext : uint8_t {
     CTX_JOB    = 1,   // first record → `cancel`, an abort, estop or fault
     CTX_PROBE  = 2,   // `probe_map` → `probe_end`
     CTX_HOMING = 3,   // a seek, retract or sweep leg → `setorigin` / `home_end`
+    CTX_NODEFLASH = 4, // `nodeflash <id>` → `nodeflash_end`, estop or host silence
 };
 
 // What a job is doing (meaningful while CTX_JOB). Core 0 writes BUFFERING as it

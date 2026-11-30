@@ -31,6 +31,7 @@ static inline const char* stateName(uint8_t s) {
         case STATE_JOGGING:  return "JOGGING";
         case STATE_TRAVERSE: return "TRAVERSE";
         case STATE_JOB:      return "JOB";
+        case STATE_NODEFLASH: return "NODEFLASH";
         default:             return "?";
     }
 }

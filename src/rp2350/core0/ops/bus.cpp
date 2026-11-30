@@ -167,6 +167,46 @@ bool busExclude(uint16_t ids) {
     return true;
 }
 
+// ── node flash ───────────────────────────────────────────────────────────────
+
+bool busFlashOpen(uint8_t n, bool* wasExcluded) {
+    const uint16_t bit = 1u << n;
+    const uint16_t excluded = s_excluded;
+    const uint16_t down     = s_down;
+    *wasExcluded = (excluded & bit) != 0;
+    if (!*wasExcluded) busExclude(bit);   // make-safe, datum void, F_BUS cleared
+    rpcSetExcluded(s_excluded & ~bit);
+    bool ok = nodeType(n) == NODE_TYPE_BOOT;
+    if (!ok) {
+        RpcReply rep;
+        const RpcResult r = nodeCmd(CMD_ENTER_BOOT, n, &rep);
+        ok = (r == RPC_OK || nakIs(r, NAK_IN_BOOTLOADER)) &&
+             waitType(n, true) == NODE_TYPE_BOOT;
+    }
+    if (!ok) {
+        s_excluded = excluded;
+        s_down     = down;
+        rpcSetExcluded(s_excluded);
+    }
+    rpcTakeResets(bit);   // the bootloader's NAKs were expected
+    return ok;
+}
+
+void busFlashClose(uint8_t n, bool wasExcluded, bool quiet) {
+    const uint16_t bit = 1u << n;
+    if (!wasExcluded) {
+        s_excluded &= ~bit;
+        if (quiet) {
+            s_down     |= bit;
+            s_reason[n] = DOWN_RESET;
+        } else {
+            busInclude(n);
+        }
+    }
+    rpcSetExcluded(s_excluded);
+    rpcTakeResets(bit);
+}
+
 // ── boot ─────────────────────────────────────────────────────────────────────
 
 void busBoot(void) {

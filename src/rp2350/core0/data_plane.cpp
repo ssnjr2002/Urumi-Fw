@@ -4,7 +4,8 @@
 // leading magic byte and tracked in rxKind (docs/reference/packets.md):
 //   RX_PACKET  — BEZIER (0xAD), 62 bytes; LAYER_HDR (0xA1), 20 bytes; JOB_HDR
 //                (0xB8), 17 bytes; TOOL_HDR (0xB9), 21 bytes; continuous jog
-//                (0xAF), 7 bytes
+//                (0xAF), 7 bytes; NODEFLASH_PAGE (0xBD), 520 bytes;
+//                NODEFLASH_READ (0xBE), 10 bytes
 //   RX_CFG     — config write (0xB0), a variable-length transfer
 //   (CFG_GET 0xB1 is answered inline — no receive state)
 //
@@ -34,6 +35,7 @@
 #include "ops/layer.h"
 #include "ops/tools.h"
 #include "ops/cjog.h"
+#include "ops/nodeflash.h"
 #include "cmd/gate.h"           // stateName
 #include "ops/machine.h"           // jobAbort
 #include "controller/seq/toolchange.h"
@@ -48,9 +50,9 @@ static RxKind rxKind = RX_NONE;
 
 // ─── Packet (BEZIER / jog) state ───────────────────────────────────────────────
 
-static uint8_t  pktBuf[BEZIER_PACKET_SIZE];   // the largest packet
-static uint8_t  pktIdx      = 0;
-static uint8_t  pktSize     = 0;   // set from the magic by the dispatcher
+static uint8_t  pktBuf[NODEFLASH_PAGE_SIZE];  // the largest packet
+static uint16_t pktIdx      = 0;
+static uint16_t pktSize     = 0;   // set from the magic by the dispatcher
 static uint32_t pktLastMs   = 0;   // millis() of last packet byte — inter-byte timeout
 static uint8_t  expectedSeq = 0;   // next wire seq we will execute;
                                    // also the cumulative ACK value (see sendAck)
@@ -136,6 +138,7 @@ static void acceptLayer();
 static void acceptJobHdr();
 static void acceptToolHdr();
 static void acceptCjog();
+static void acceptNodeflash();
 
 // ─── Packet state machine ─────────────────────────────────────────────────────
 // Receives bytes [1..pktSize-1]; byte [0] (magic) was stored by the dispatcher.
@@ -158,6 +161,11 @@ static void feedPacket(uint8_t b) {
 
     // Before the abort barrier: a direction change brakes with it raised.
     if (pktBuf[0] == CJOG_MAGIC) { acceptCjog(); return; }
+    // Its own context, outside the job's barriers.
+    if (pktBuf[0] == NODEFLASH_PAGE_MAGIC || pktBuf[0] == NODEFLASH_READ_MAGIC) {
+        acceptNodeflash();
+        return;
+    }
 
     // Abort is a barrier — reject everything until the machine reaches IDLE,
     // with a reason distinct from BAD_STATE so the host waits and reopens rather
@@ -674,6 +682,70 @@ static void acceptCjog() {
     cjogReply(cjogPacket(d, pktBuf[5], millis()));
 }
 
+// ─── Node flash ───────────────────────────────────────────────────────────────
+// ops/nodeflash.cpp; here the records and their replies.
+
+static uint32_t le32(const uint8_t* p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void putLe32(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+static void acceptNodeflash() {
+    const uint8_t st = machineView();
+    if (st != STATE_NODEFLASH) { sendNack(MSEG_NACK_BAD_STATE, "%s", stateName(st)); return; }
+    if (pktBuf[0] == NODEFLASH_READ_MAGIC) {
+        const uint32_t start = le32(&pktBuf[1]), len = le32(&pktBuf[5]);
+        if (!len || start % NODEFLASH_PAGE || len % NODEFLASH_PAGE) {
+            sendNack(MSEG_NACK_BAD_FIELD, "range");
+            return;
+        }
+        if (!nodeflashRead(start, len)) sendNack(MSEG_NACK_BUSY);
+        return;
+    }
+    // A page: the next seq is the one after those already queued; another is a
+    // stale retransmit, acked and dropped as in the job's stream.
+    const uint8_t next = (uint8_t)(expectedSeq + nodeflashPending());
+    if (pktBuf[BEZIER_SEQ_OFFSET] != next) { flushAck(); return; }
+    const uint32_t addr = le32(&pktBuf[3]);
+    if (addr % NODEFLASH_PAGE) { sendNack(MSEG_NACK_BAD_FIELD, "address"); return; }
+    if (!nodeflashWrite(addr, &pktBuf[7])) sendNack(MSEG_NACK_FULL);
+}
+
+static void nodeflashEvents() {
+    const NodeflashEvent ev = nodeflashPoll();
+    switch (ev.kind) {
+        case NF_NONE:
+            return;
+        case NF_WRITTEN:
+            expectedSeq++;
+            markAck();
+            return;
+        case NF_FAILED:
+            sendNack(MSEG_NACK_NODE, "0x%05lx %s", (unsigned long)ev.addr, rpcResultText(ev.result));
+            return;
+        case NF_DATA: {
+            static uint8_t f[NODEFLASH_DATA_SIZE];
+            f[0] = NODEFLASH_DATA_MAGIC;
+            putLe32(&f[1], ev.addr);
+            memcpy(&f[5], ev.data, NODEFLASH_PAGE);
+            f[NODEFLASH_DATA_SIZE - 1] = crc8(f, NODEFLASH_DATA_SIZE - 1);
+            Serial.write(f, sizeof f);
+            return;
+        }
+        case NF_READ_DONE: {
+            uint8_t f[NODEFLASH_READ_END_SIZE];
+            f[0] = NODEFLASH_READ_END_MAGIC;
+            putLe32(&f[1], ev.crc);
+            f[5] = crc8(f, 5);
+            Serial.write(f, sizeof f);
+            return;
+        }
+    }
+}
+
 // ─── Public Interface ─────────────────────────────────────────────────────────
 
 bool dataPlaneConsume(uint8_t b) {
@@ -685,14 +757,17 @@ bool dataPlaneConsume(uint8_t b) {
 
     // Idle — dispatch on the leading magic byte.
     if (b == BEZIER_MAGIC || b == LAYER_HDR_MAGIC || b == JOB_HDR_MAGIC ||
-        b == TOOL_HDR_MAGIC || b == CJOG_MAGIC) {
+        b == TOOL_HDR_MAGIC || b == CJOG_MAGIC ||
+        b == NODEFLASH_PAGE_MAGIC || b == NODEFLASH_READ_MAGIC) {
         pktBuf[0] = b;
         pktIdx    = 1;
-        pktSize   = b == BEZIER_MAGIC    ? BEZIER_PACKET_SIZE
-                  : b == LAYER_HDR_MAGIC ? LAYER_HDR_PACKET_SIZE
-                  : b == JOB_HDR_MAGIC   ? JOB_HDR_PACKET_SIZE
-                  : b == TOOL_HDR_MAGIC  ? TOOL_HDR_PACKET_SIZE
-                  :                        CJOG_PACKET_SIZE;
+        pktSize   = b == BEZIER_MAGIC         ? BEZIER_PACKET_SIZE
+                  : b == LAYER_HDR_MAGIC      ? LAYER_HDR_PACKET_SIZE
+                  : b == JOB_HDR_MAGIC        ? JOB_HDR_PACKET_SIZE
+                  : b == TOOL_HDR_MAGIC       ? TOOL_HDR_PACKET_SIZE
+                  : b == NODEFLASH_PAGE_MAGIC ? NODEFLASH_PAGE_SIZE
+                  : b == NODEFLASH_READ_MAGIC ? NODEFLASH_READ_SIZE
+                  :                             CJOG_PACKET_SIZE;
         pktLastMs = millis();
         rxKind    = RX_PACKET;
         return true;
@@ -705,6 +780,10 @@ bool dataPlaneConsume(uint8_t b) {
     }
     if (b == CFG_GET_MAGIC) {                    // synchronous — no receive state
         handleCfgGet();
+        return true;
+    }
+    if (b == ABORT_MAGIC && machineContext == CTX_NODEFLASH) {
+        nodeflashClose(false);                   // as nodeflash_end
         return true;
     }
     if (b == ABORT_MAGIC) {                      // synchronous — no receive state
@@ -737,6 +816,7 @@ void dataPlaneTick() {
     if (pendingAcks) flushAck();
 
     cjogReply(cjogTick(millis()));
+    nodeflashEvents();
 
     if (rxKind == RX_CFG && (millis() - cfgLastMs) > CFG_RX_TIMEOUT_MS) {
         rxKind = RX_NONE;

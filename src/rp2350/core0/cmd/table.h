@@ -82,6 +82,13 @@ bool cmdAxesEnable(const char*);
 bool cmdBusEnable(const char*);
 bool cmdBusInclude(const char*);
 bool cmdBusExclude(const char*);
+
+// ─── nodeflash.cpp — the node-flash context ───────────────────────────────────
+bool cmdNodeflash(const char*);
+bool cmdNodeflashInfo(const char*);
+bool cmdNodeflashInvalidate(const char*);
+bool cmdNodeflashCommit(const char*);
+bool cmdNodeflashEnd(const char*);
 bool cmdEnable(const char*);
 bool cmdDisable(const char*);
 

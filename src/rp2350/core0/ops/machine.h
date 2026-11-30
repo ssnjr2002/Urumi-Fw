@@ -101,6 +101,7 @@ enum CmdKind : uint8_t {
     K_SEQUENCE = 4,   // IDLE context, no step, no fault but F_LATCHED
     K_CONTEXT  = 5,   // opens or closes a context, by the handler's rules; no estop
     K_CLEAR    = 6,   // unalarm, unstop: no step, no sequence, no context
+    K_NODEFLASH = 7,  // inside the node-flash context only
 };
 #define K_IN_PLACE  0x08   // also admitted in JOB.PLACE: the handler holds it to the dot
 #define K_IN_TOOL   0x10   // also admitted in JOB.TOOL_WAIT: the operator's touch-off
@@ -111,5 +112,6 @@ enum CmdKind : uint8_t {
 
 // nullptr, or the refusal: "busy" when a step or sequence is what refuses,
 // else "bad_state". Inside a manual context only K_ANY, K_READ and the rows
-// flagged for it are admitted.
+// flagged for it are admitted; inside the node-flash context, K_ANY, K_READ
+// and K_NODEFLASH.
 const char* machineAdmit(uint8_t kind);

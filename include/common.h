@@ -158,7 +158,7 @@ static const uint8_t crc8_table[256] = {
     0x74, 0x2A, 0xC8, 0x96, 0x15, 0x4B, 0xA9, 0xF7, 0xB6, 0xE8, 0x0A, 0x54, 0xD7, 0x89, 0x6B, 0x35,
 };
 
-static inline uint8_t crc8(const uint8_t *data, uint8_t len) {
+static inline uint8_t crc8(const uint8_t *data, uint16_t len) {
     uint8_t crc = 0x00;
     while (len--)
         crc = pgm_read_byte(&crc8_table[crc ^ *data++]);

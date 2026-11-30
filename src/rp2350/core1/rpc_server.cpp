@@ -177,6 +177,75 @@ static void serveNodeCmd(const RpcRequest* req) {
     replyWith(req, RPC_OK, buf, rxLen);
 }
 
+// Bus tries per read chunk. A read is idempotent; a write chunk is not (the
+// node appends in order), so a failed write fails the page and Core 0 resends
+// it from offset 0.
+#define NODEFLASH_READ_TRIES 3
+
+// One CMD_BOOT_WRITE or CMD_BOOT_READ chunk: [addr u32][data… | n]. A read's
+// reply must echo the address and carry exactly n bytes.
+static RpcResult nodeflashChunk(const RpcRequest* req, bool write, uint32_t addr,
+                                uint8_t* data, uint8_t n, uint8_t* nak) {
+    uint8_t pkt[3 + 4 + NODEFLASH_CHUNK + 1];
+    pkt[0] = req->node;
+    pkt[1] = req->cmd;
+    pkt[3] = (uint8_t)(addr >> 24);
+    pkt[4] = (uint8_t)(addr >> 16);
+    pkt[5] = (uint8_t)(addr >>  8);
+    pkt[6] = (uint8_t)(addr);
+    uint8_t plen = 4;
+    if (write) { memcpy(&pkt[7], data, n); plen += n; }
+    else       { pkt[7] = n; plen += 1; }
+    pkt[2] = plen;
+
+    busQuiesce();
+    sendPacket(pkt, 3 + plen + 1);
+
+    const uint32_t timeout = req->timeoutMs ? req->timeoutMs : RESPONSE_TIMEOUT_MS;
+    uint8_t buf[4 + NODEFLASH_CHUNK];
+    uint8_t gotCmd = 0;
+    const uint8_t rxLen = receivePacket(req->node, req->cmd, buf, sizeof buf,
+                                        timeout, &gotCmd);
+    if (rxLen == 0xFF) return RPC_TIMEOUT;
+    if (gotCmd == CMD_NAK) { *nak = rxLen >= 2 ? buf[1] : 0; return RPC_NAK; }
+    if (write) return RPC_OK;
+    if (rxLen != 4 + n || memcmp(buf, &pkt[3], 4) != 0) return RPC_BAD_REPLY;
+    memcpy(data, &buf[4], n);
+    return RPC_OK;
+}
+
+static void serveNodeflash(const RpcRequest* req) {
+    const bool     write = (req->op == RPC_OP_NODEFLASH_WRITE);
+    const uint8_t  slot  = req->args[0];
+    const uint32_t base  = ((uint32_t)req->args[1] << 24) | ((uint32_t)req->args[2] << 16) |
+                           ((uint32_t)req->args[3] <<  8) |  (uint32_t)req->args[4];
+    if (req->argLen != 5 || slot >= NODEFLASH_SLOTS) {
+        replyWith(req, RPC_BAD_REPLY, nullptr, 0);
+        return;
+    }
+    uint8_t* page = nodeflashPages[slot];
+
+    for (uint16_t off = 0; off < NODEFLASH_PAGE; off += NODEFLASH_CHUNK) {
+        const uint8_t n = (NODEFLASH_PAGE - off < NODEFLASH_CHUNK)
+                        ? (uint8_t)(NODEFLASH_PAGE - off) : NODEFLASH_CHUNK;
+        RpcResult r = RPC_TIMEOUT;
+        uint8_t nak = 0;
+        uint8_t tries = write ? 1 : NODEFLASH_READ_TRIES;
+        // The estop sweep waits on this op: stop between chunks rather than
+        // finish a page nobody will use.
+        while (!estopRequested && tries--) {
+            r = nodeflashChunk(req, write, base + off, page + off, n, &nak);
+            if (r == RPC_OK || r == RPC_NAK) break;
+        }
+        if (r != RPC_OK) {
+            const uint8_t at[2] = { (uint8_t)(off >> 8), (uint8_t)off };
+            replyWith(req, r, at, sizeof at, nak);
+            return;
+        }
+    }
+    replyWith(req, RPC_OK, nullptr, 0);
+}
+
 bool rpcServerPoll(void) {
     RpcRequest req;
     if (!rpcServerTake(&req)) return false;
@@ -230,6 +299,10 @@ bool rpcServerPoll(void) {
             replyWith(&req, RPC_OK, payload, sizeof(payload));
             return true;
         }
+        case RPC_OP_NODEFLASH_WRITE:
+        case RPC_OP_NODEFLASH_READ:
+            serveNodeflash(&req);
+            return true;
         case RPC_OP_NODE:
         default:
             serveNodeCmd(&req);

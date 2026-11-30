@@ -59,7 +59,21 @@ typedef enum {
     // Unlike STEP_DEBUG this is not fire-and-forget -- a leg's outcome is the
     // entire point of running it, and Core 0's supervisor is waiting on it.
     RPC_OP_PROBE_LEG,
+    // One page of a node's application flash, through nodeflashPages[args[0]]
+    // at address args[1..4]: written as CMD_BOOT_WRITE chunks, acked once the
+    // node has programmed it, or read as CMD_BOOT_READ chunks.
+    RPC_OP_NODEFLASH_WRITE,
+    RPC_OP_NODEFLASH_READ,
 } RpcOp;
+
+// ─── Node flash pages ────────────────────────────────────────────────────────
+// Shared by the two cores. Safe without a lock: the node-flash context holds
+// the machine still, one page op is in flight, and Core 0 touches a slot only
+// while no op names it. The request queue's spinlock orders the accesses.
+#define NODEFLASH_PAGE   512    // the node's flash page
+#define NODEFLASH_CHUNK  240    // bytes per bus frame: 240 + 240 + 32
+#define NODEFLASH_SLOTS  2      // one on the bus, one arriving
+extern uint8_t nodeflashPages[NODEFLASH_SLOTS][NODEFLASH_PAGE];
 
 // ─── Probe leg outcome (docs/tool_probe.md §5.10) ──────────────────────────────
 // Split by WHERE TO LOOK, following LEGFAIL_*. The Z-datum column is the part
@@ -371,6 +385,13 @@ RpcResult rpcProbeLegStart(const ProbeLegReq* rq, uint16_t* idOut);
 // Decode a collected reply's payload back into a result. False if the payload is
 // not the shape this decoder knows.
 bool rpcProbeLegDecode(const RpcReply* rep, ProbeLegOut* out);
+
+// ─── Node flash page — started, then finished with rpcFinish ────────────────
+// `op` is RPC_OP_NODEFLASH_WRITE or _READ; `addr` is page-aligned. Each chunk
+// waits up to `timeoutMs` for the node. On a failure the reply's payload is
+// the failing chunk's offset in the page, u16 big-endian.
+RpcResult rpcNodeflashStart(uint8_t op, uint8_t node, uint8_t slot,
+                            uint32_t addr, uint16_t timeoutMs, uint16_t* idOut);
 
 // ─── Debug-step limits ───────────────────────────────────────────────────────
 // Argument bounds for RPC_OP_STEP_DEBUG. Core 0 validates against these before

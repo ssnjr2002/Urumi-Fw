@@ -20,6 +20,7 @@
 #include "ops/mesh.h"
 #include "ops/slot_map.h"
 #include "ops/bus.h"
+#include "ops/nodeflash.h"
 #include "ops/machine.h"
 #include "ops/runner.h"
 #include "ops/sequence.h"
@@ -177,6 +178,7 @@ void loop() {
         // Fold in what Core 1 reported BEFORE serving the host.
         observeTick();
         busTick();         // a node the relay found reset: F_BUS
+        nodeflashTick();   // host silent: the node-flash context closes
         hostWatchTick();
         processSerial();
         dataPlaneTick();   // abort a stalled CFG_SET transfer (inter-byte timeout)

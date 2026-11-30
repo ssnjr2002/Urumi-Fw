@@ -7,6 +7,7 @@
 #include "runner.h"
 #include "probe.h"
 #include "sequence.h"
+#include "nodeflash.h"
 #include "../planner/queue.h"  // plannerStopJog, plannerQueueLift
 #include "../../ipc/shared_state.h"
 #include "../config/machine_cfg.h"
@@ -103,6 +104,10 @@ void machineTeardown(bool estop) {
         case CTX_HOMING:
             contextClose(CTX_HOMING);
             break;
+        case CTX_NODEFLASH:
+            // A fault doesn't close it: it may have opened under ALARM.
+            if (estop) nodeflashClose(true);
+            break;
         case CTX_JOB:
             if (estop) {
                 // Core 1's sweep drops the ring.
@@ -133,6 +138,7 @@ void machineReset(void) {
 
 static uint8_t stateOf(uint16_t faults) {
     if (latched) return estopSwept ? STATE_ALARM : STATE_ESTOP;
+    if (machineContext == CTX_NODEFLASH) return STATE_NODEFLASH;
     // A sequence by name, whatever the context.
     const uint8_t seq = sequenceId();
     if (seq == SEQ_HOME || seq == SEQ_RECOVERY) return STATE_HOMING;
@@ -179,6 +185,8 @@ const char* machineAdmit(uint8_t kind) {
     const uint8_t k   = K_KIND(kind);
     const uint8_t ctx = machineContext;
     if (k == K_ANY || k == K_READ) return nullptr;
+    if (k == K_NODEFLASH || ctx == CTX_NODEFLASH)
+        return (k == K_NODEFLASH && ctx == CTX_NODEFLASH) ? nullptr : "bad_state";
     const bool busy = stepLive() || sequenceLive();
     if (ctx == CTX_JOB && ((jobReason == JOB_TOOL_WAIT && (kind & K_IN_TOOL)) ||
                            (jobReason == JOB_PLACE && (kind & K_IN_PLACE)))) {
