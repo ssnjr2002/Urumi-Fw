@@ -7,6 +7,7 @@
 #include "protocol.h"
 #include "node_hooks.h"
 #include "rs485/rs485.h"
+#include "board/avr128db32/safe_pins.h"
 
 // Reply convention: reply[] holds [id][cmd][payloadLen][payload…]; replyLen
 // counts through the trailing CRC slot, which sendCommandPacket fills in.
@@ -50,6 +51,7 @@ void node_make_safe(void) {
     node_set_enabled(false);
     g_nodeFlags &= ~(NODE_FLAG_ENABLED | NODE_FLAG_DATUM);
     node_release();
+    board_safe_pins(NODE_TYPE);
 }
 
 // Returns true iff this was a generic command (reply staged in `reply`).

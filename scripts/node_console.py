@@ -119,9 +119,10 @@ def describe(reply):
     name = CMD_NAMES.get(cmd, hex(cmd))
     if cmd == CMDS["get_type"] and p:
         return "%s %s" % (name, TYPES.get(p[0], hex(p[0])))
-    if cmd == CMDS["boot_info"] and len(p) == 11:
-        return "%s id=%d version=%d image=%s length=%d crc=%08x" % (
-            name, p[0], p[1], "valid" if p[2] else "none", *struct.unpack(">II", p[3:]))
+    if cmd == CMDS["boot_info"] and len(p) == 12:
+        return "%s id=%d version=%d image=%s length=%d crc=%08x type=%s" % (
+            name, p[0], p[1], "valid" if p[2] else "none", *struct.unpack(">II", p[3:11]),
+            TYPES.get(p[11], hex(p[11])))
     return ("%s %s" % (name, p.hex(" "))).strip()
 
 

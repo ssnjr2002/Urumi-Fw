@@ -111,7 +111,7 @@
 // ─── Bootloader commands (0x80–0x8F) ──────────────────────────────────────────
 // Multi-byte fields big-endian. An application NAKs CMD_BOOT_* NAK_UNSUPPORTED.
 #define CMD_ENTER_BOOT      0x80  // application: ack, then software reset
-#define CMD_BOOT_INFO       0x81  // reply [id][version][trailer ok][length u32][crc u32]
+#define CMD_BOOT_INFO       0x81  // reply [id][version][trailer ok][length u32][crc u32][type]
 #define CMD_BOOT_INVALIDATE 0x82  // wipes the trailer; RUN refuses until COMMIT
 #define CMD_BOOT_WRITE      0x83  // [addr u32][data…]; a page's last chunk erases and writes it
 #define CMD_BOOT_COMMIT     0x84  // [length u32][crc u32]; writes the trailer on a match

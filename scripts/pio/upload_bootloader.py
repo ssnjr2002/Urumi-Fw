@@ -1,9 +1,10 @@
 # Post-script for node_app: registers Upload Bootloader (`-t upload_bootloader`)
 # on every nodeN. It builds node_boot (node_boot_dbg with the console on) with
-# this node's custom_node_id as BOOT_NODE_ID, into this env's build folder, then
+# this node's custom_node_id as BOOT_NODE_ID and its NODE_TYPE as BOOT_NODE_TYPE, into this env's build folder, then
 # over UPDI: chip erase and the bootloader, then this env's fuses (BOOTSIZE).
 # The chip erase takes the application too: Upload puts it back.
 import os
+import re
 import subprocess
 import sys
 
@@ -14,14 +15,19 @@ def _upload_bootloader(target, source, env):  # noqa: ARG001
     node_id = int(env.GetProjectOption("custom_node_id"))
     flags = env.GetProjectOption("build_flags", "")
     flags = " ".join(flags) if isinstance(flags, list) else flags
+    m = re.search(r"-DNODE_TYPE=(\w+)", flags)
+    if not m:
+        print("No -DNODE_TYPE in %s's build_flags" % env.subst("$PIOENV"))
+        env.Exit(1)
+    node_type = m.group(1)
     boot_env = "node_boot_dbg" if "-DNODE_DEBUG_CONSOLE" in flags else "node_boot"
 
     pio = [sys.executable, "-m", "platformio"]
     build_root = os.path.join(env.subst("$BUILD_DIR"), "boot")
     child = dict(os.environ,
-                 PLATFORMIO_BUILD_FLAGS="-DBOOT_NODE_ID=%d" % node_id,
+                 PLATFORMIO_BUILD_FLAGS="-DBOOT_NODE_ID=%d -DBOOT_NODE_TYPE=%s" % (node_id, node_type),
                  PLATFORMIO_BUILD_DIR=build_root)
-    print("Building %s with BOOT_NODE_ID=%d" % (boot_env, node_id))
+    print("Building %s with BOOT_NODE_ID=%d, BOOT_NODE_TYPE=%s" % (boot_env, node_id, node_type))
     if subprocess.call(pio + ["run", "-e", boot_env], env=child) != 0:
         env.Exit(1)
     hex_path = os.path.join(build_root, boot_env, "firmware.hex")

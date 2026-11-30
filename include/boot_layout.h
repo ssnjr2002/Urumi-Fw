@@ -12,6 +12,11 @@
 #define BOOT_ID_ADDR     0x0BF0UL
 #define BOOT_ID_NONE     0xFF          // no identity; also the broadcast address
 
+// The node type (NODE_TYPE_*), the byte after the id: which outputs the
+// bootloader drives safe. Erased (0xFF) or unknown drives none.
+#define BOOT_TYPE_ADDR   0x0BF1UL
+#define BOOT_TYPE_NONE   0xFF
+
 // The trailer: the last flash page, written by CMD_BOOT_COMMIT.
 //   [magic u32][length u32][crc u32], little-endian in flash.
 // crc = CRC-32 over identity ‖ APP_START (u32 LE) ‖ the image's `length` bytes.

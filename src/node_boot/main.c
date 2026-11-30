@@ -11,15 +11,21 @@
 #include "common.h"
 #include "console.h"
 #include "flash.h"
+#include "../node/board/avr128db32/safe_pins.h"
 
 #define BOOT_VERSION 1
 
 #ifndef BOOT_NODE_ID
 #define BOOT_NODE_ID BOOT_ID_NONE
 #endif
+#ifndef BOOT_NODE_TYPE
+#define BOOT_NODE_TYPE BOOT_TYPE_NONE
+#endif
 
-// The identity, placed at BOOT_ID_ADDR by the linker (node_boot_base).
-const uint8_t bootId __attribute__((section(".bootid"), used)) = BOOT_NODE_ID;
+// The id and type, placed at BOOT_ID_ADDR by the linker (node_boot_base).
+struct boot_ident { uint8_t id, type; };
+const struct boot_ident bootIdent __attribute__((section(".bootid"), used)) =
+    { BOOT_NODE_ID, BOOT_NODE_TYPE };
 
 static uint8_t frame[BUS_FRAME_MAX];
 static uint8_t page[FLASH_PAGE_SIZE];
@@ -31,6 +37,7 @@ static uint32_t imageLen;
 static uint32_t imageCrc;
 
 static uint8_t myId;
+static uint8_t myType;
 
 static __attribute__((noinline)) uint32_t be32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
@@ -124,7 +131,8 @@ static uint16_t handle(bool *run) {
         frame[5] = imageValid;
         put_be32(&frame[6], imageValid ? imageLen : 0);
         put_be32(&frame[10], imageValid ? imageCrc : 0);
-        return reply(CMD_BOOT_INFO, 11);
+        frame[14] = myType;
+        return reply(CMD_BOOT_INFO, 12);
 
     case CMD_BOOT_INVALIDATE:
         invalidate();
@@ -208,11 +216,13 @@ __attribute__((naked, used, section(".init9"))) static void init9(void) {
 
 // Kept visible for init9's jump: under LTO nothing else references it.
 __attribute__((used, externally_visible)) int main(void) {
+    myType = pgm_read_byte(&bootIdent.type);
+    board_safe_pins(myType);
     _PROTECTED_WRITE(CLKCTRL.OSCHFCTRLA, CLKCTRL_FREQSEL_24M_gc);
     _PROTECTED_WRITE(CLKCTRL.MCLKCTRLB, 0);
     // RSTCTRL.RSTFR is left set: DxCore's startup resets the chip if it reads 0.
 
-    myId = pgm_read_byte(&bootId);
+    myId = pgm_read_byte(&bootIdent.id);
     check_image();
     bus_init();
 #ifdef BOOT_DEBUG_CONSOLE
