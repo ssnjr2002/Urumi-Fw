@@ -538,15 +538,18 @@ the bootloader drives its type's outputs safe.
 
 A node is **included** once an include succeeds. Only included nodes are
 usable: the checks that today ask "does the config mark it present" ask "is it
-included". **`F_BUS`** is a node that is down, `required` and not excluded.
-`down` replaces `mute`; `touched` stays, as the set `stop` makes safe.
+included". **`F_BUS`** is a node that is down, not excluded, and `required`
+or touched. It stays a held fault, but can now rise at runtime; when it rises,
+what runs is torn down, as for an event fault. `down` replaces `mute`;
+`touched` stays, as the set `stop` makes safe.
 
 **`bus_include <id>`**, any id in range that is down or excluded; refused on an
 included one. Only with the bus free, as `pingnode`.
 
 1. `CMD_GET_TYPE`. If the application answers: make-safe, `CMD_ENTER_BOOT`,
    and `GET_TYPE` again must answer `NODE_TYPE_BOOT`.
-2. `CMD_BOOT_RUN`, wait for the application, make-safe.
+2. `CMD_BOOT_RUN`, wait for the application, make-safe. Each wait pings
+   until the expected program answers, up to a timeout measured on the bench.
 3. Confirmed: included, `down` and `excluded` cleared. Otherwise down with a
    reason; an excluded id stays excluded. At most 3 `RUN`s per include.
 
@@ -554,7 +557,9 @@ Every include ends with a freshly started node, and proves the
 bootloader-to-application path an update relies on.
 
 **`bus_exclude <id>`**, an included or down node: make-safe, unbind, datum
-void. Refused while a job or leg uses the node (the existing gate).
+void. Refused while a job or leg uses the node (the existing gate). It
+succeeds even when the make-safe fails, as a dead node's will: a slot the node
+held is then fenced, as a failed make-safe fences it today.
 
 **Boot** (power-on and `reset`):
 
@@ -567,12 +572,23 @@ void. Refused while a job or leg uses the node (the existing gate).
 There is no broadcast `RUN`, and no late default map: an include that clears
 `F_BUS` after boot leaves the map to `axes_map`.
 
-**A node found reset:** a relay that gets `NAK_IN_BOOTLOADER` marks the node
-down with `reset` and answers `nak in_bootloader`. During a job or a leg it
-raises a new alarm, "node reset"; the host's `AlarmReason` mirror gains it in
-this branch (an unknown reason shows as no alarm). The node is included again
-by hand. This replaces the plan's earlier idle auto-retry (send `RUN`, wait,
-retry the command), which hid a reset behind a command that seemed to work.
+**A node found reset:** a relay to an included node that gets
+`NAK_IN_BOOTLOADER` answers `nak in_bootloader` and marks the node down with
+`reset`; if it is required or touched, `F_BUS` rises and what runs stops. The
+command is not retried: the restarted node has no datum, slot or energy, and a
+retry would hide the reset. This replaces the plan's earlier idle auto-retry.
+The relay only records it; the main loop's next pass raises the fault.
+Include and boot expect this NAK and don't mark it.
+
+**`unalarm`** runs `bus_include` on every node that holds `F_BUS`, before its
+slot-map retry, so a recovered axis is bound again in the same command (it
+still needs homing). A node whose include fails stays down with its new
+reason; then `bus_exclude` is the way to run without it. There is no separate
+"node reset" fault: `F_BUS` and `get down` carry it.
+
+**Not caught:** a reset seen only by Core 1's own bus traffic (the estop
+sweep, the probe leg's vacuum poll), or one between relays during a stream;
+the datum witness catches the latter at the next leg end or bind.
 
 **`get down`:** `<id>:<reason>,…`, empty when none, in `pos` style. Reasons:
 
@@ -612,11 +628,14 @@ the Pico's reach); `node_make_safe()` applies the same levels.
 `data_plane.cpp` and `config/config_decode.*`; `src/node_boot/`, the safe-pin
 header, `src/node/dispatch.cpp`, `include/common.h` (`CMD_BOOT_INFO`),
 `include/boot_layout.h`, `platformio.ini` (the type for `node_boot`);
-`config/controller.jsonc`; `web/src/config/`, `web/src/machine/schema.ts`
-(`NODE_TYPE_BOOT`, the alarm reason), and the host's readers of `mute`.
+`core0/controller/cmd/unalarm.cpp`, `core0/ops/machine.*`,
+`ipc/core1_rpc.*` (the excluded gate, the reset check);
+`config/controller.jsonc`; `web/src/config/` (`required`, `NODE_TYPE_BOOT`),
+`web/src/packets/status.ts` (`Fault.BUS`'s text). Only `node.present` is
+renamed; `homing.present` and `workArea.present` mean an optional field is set.
 **Docs:** `reference/commands.md`, `reference/packets.md` (wording),
-`system/controller.md`, `system/bus.md`, `system/nodes.md`, the config
-reference.
+`system/controller.md`, `system/bus.md`, `system/nodes.md`,
+`system/config.md`.
 
 **Bench:** a node in its bootloader with a meter on EN, laser, SSR and
 oscillator, per type; include, exclude, and a reset found mid-session.
