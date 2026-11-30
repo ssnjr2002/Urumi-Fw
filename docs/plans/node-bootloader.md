@@ -1,6 +1,6 @@
 # Node bootloader: update DB32 nodes over the bus
 
-**Open.** Branches 1, 2, 2b and 3 done; branches 4a, 4b and 5 not started.
+**Open.** Branches 1, 2, 2b, 3 and 4a done; branches 4b and 5 not started.
 
 Today every node is flashed over UPDI (`upload_protocol = serialupdi` in
 `platformio.ini`); the application starts at address 0 and owns the chip, so
@@ -615,13 +615,11 @@ the datum witness catches the latter at the next leg end or bind.
 * `ipc/core1_rpc.*`: `rpcFinish` records a `NAK_IN_BOOTLOADER` per node;
   `rpcTakeResets(ids)` hands those over and clears them. `rpcResultText`
   prints `nak in_bootloader`.
-* Include waits: `BUS_INCLUDE_WAIT_MS` (1000, until the bench measures it),
-  pinging every 20 ms.
+* Include waits: `BUS_INCLUDE_WAIT_MS` (300), pinging every 20 ms.
 * At boot, a wanted id whose include fails is down and not excluded, so a
   missing config node raises `F_BUS` as the sweep's mute did.
 
-**Config:** `present` is renamed `required`, and decides `F_BUS` only. The
-binary config is unchanged.
+**Config:** `present` is renamed `required`, and decides `F_BUS` only.
 
 **Safe pins.** The bootloader drove only the bus pins, leaving every output to
 the board's resistors. Its first act becomes driving its type's outputs safe,
@@ -657,7 +655,51 @@ renamed; `homing.present` and `workArea.present` mean an optional field is set.
 **Bench:** a node in its bootloader with a meter on EN, laser, SSR and
 oscillator, per type; include, exclude, and a reset found mid-session.
 
-**Status:** not started.
+**Status:** merged. Unblocks branch 4b.
+
+**Outcome:**
+
+* **Deviations:**
+  * **Include wait 300 ms**, not 1000: the bench measured 22 ms from the
+    bootloader and 83 ms from the application.
+  * **The binary config changes:** its key `present` is now `required`, so a
+    Pico keeps failing with `F_CONFIG` until `uploadfs`. The fixtures were
+    regenerated and `bad_power_absent` dropped.
+  * **A power node needn't be `required`:** `checkPower` checks only the
+    config's structure, and a down or excluded power node is refused with
+    `TOOL_UNAVAILABLE` at each layer's `TOOL_HDR`, not only in preflight.
+  * **Config-time checks stay on `required`:** `configSlotMap`,
+    `configUnlockRange`, `layerHeadFits` and the host's tool checks. The
+    runtime checks ask `busIncludes(id)`.
+  * **Upload writes the trailer** (`scripts/pio/upload_bootloader.py`, after
+    the application); without it a UPDI-flashed node sat in its bootloader
+    with `no_image`.
+  * **`bus_include` and `bus_exclude` are `K_CLEAR`;** `bus_exclude` was
+    `any`.
+* **For branch 4b:** `busInclude()` and the excluded gate in
+  `ipc/core1_rpc.*` (`rpcSetExcluded()`, lifted per id while including) are
+  what an update reuses to bring a node back once it is written.
+* **Bench** (Pico on COM8, nodes 1–4 and 7 on this firmware): include,
+  exclude and every reply error; `unsupported`, `no_image`, `timeout`;
+  `reset` found by `nodestat` after a node reset, F_BUS rising at runtime
+  and `unalarm` including the nodes again (43–86 ms); `bus_exclude` clearing
+  F_BUS straight to IDLE; X, Y and A free by hand in the bootloader, an
+  energised X going free when its node reset; `makesafe` de-energising X.
+  Not benched: the vacuum's outputs in its bootloader (skipped), `crash`,
+  F_BUS tearing down motion, a touched node not included at reset.
+* **Out of scope:**
+  * **Node 3's laser gate (PD2)** floats in the bootloader:
+    `board_safe_pins()` drives a stepper's EN and STEP only.
+  * **`enable` and `disable` answer `ok`** whatever the node answers
+    (`cmd/axis.cpp`); `enable 1` to a node in its bootloader said `ok`.
+  * **An old JSONC with `present`** loads silently as `required: true`;
+    `load.ts` could refuse the retired key by name.
+  * **`uploadfs` from a worktree** whose `web/node_modules` links to `main`'s
+    makes pnpm offer to delete and reinstall that folder; set
+    `pnpm_config_verify_deps_before_run=false`.
+  * **Node 6** answers on the bus though the config leaves it out.
+  * **A node reset is seen only at the next relay;** `pingnode` doesn't see
+    it, since the bootloader answers `PING`.
 
 ### Branch 4b: `feature/pico-bus-passthrough`
 
