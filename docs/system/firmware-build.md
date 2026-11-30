@@ -1,9 +1,9 @@
 # Firmware build
 
-**Checked against `dd2cc69`.** To see what may have changed since:
+**Checked against `edd9880`.** To see what may have changed since:
 
 ```bash
-git diff dd2cc69 -- platformio.ini scripts/pio/ src/rp2350/main.cpp src/rp2350/core1/bus/uart_9bit.pio src/node/board/
+git diff edd9880 -- platformio.ini scripts/pio/ src/rp2350/main.cpp src/rp2350/core1/bus/uart_9bit.pio src/node/board/
 ```
 
 Commands and code names are written as the [notation](../README.md#notation)
@@ -268,10 +268,12 @@ The node sections form a chain, each extending the one before:
 
 The bootloader has its own template, `node_boot_base`: bare metal (no
 `framework`), the toolchain package that has the DB's device specs, the
-internal oscillator, `BOOTSIZE` 6, and the id byte linked at `0x0BF0`. Its
+internal oscillator, `BOOTSIZE` 6, and the id and type bytes linked at
+`0x0BF0` and `0x0BF1`. Its
 post-script (`scripts/pio/node_boot.py`) links without the C startup, which
 `main.c` replaces. Two envs extend it: `node_boot`, and `node_boot_dbg` with
-its console. They build with no id (`BOOT_NODE_ID` defaults to `0xFF`), to
+its console. They build with no id or type (`BOOT_NODE_ID` and
+`BOOT_NODE_TYPE` default to `0xFF`), to
 check the bootloader and its size; their Upload refuses, since a bootloader
 needs a node's id.
 
@@ -293,14 +295,15 @@ starts with its parent's value, `${parent.key}`. A node env inherits its
 sources whole and sets only `build_flags`, and the knife node also its clock.
 
 `custom_node_id` is the node's id. Upload Bootloader compiles it into the
-bootloader; `node_console.py --env` reads it too.
+bootloader, with the env's `NODE_TYPE`; `node_console.py --env` reads it too.
 
 ### Flags
 
 The flags an env sets fall into four groups.
 
-* **Identity:** `NODE_TYPE` (from the type section). The id is the env's
-  `custom_node_id`, which goes into the bootloader, not a flag.
+* **Identity:** `NODE_TYPE` (from the type section), which Upload Bootloader
+  also puts in the bootloader. The id is the env's `custom_node_id`, which
+  goes into the bootloader, not a flag.
 * **Board facts:** `RS485_USE_XDIR`, `BOARD_DB32_VACUUM`, the driver chip,
   `DRV_MICROSTEPPING`, `LIMIT_ACTIVE_HIGH` (see
   [Board facts that are flags](#board-facts-that-are-flags)).
@@ -395,10 +398,13 @@ pio run -e <nodeN> -t upload_bootloader
 ```
 
 It builds `node_boot` (or `node_boot_dbg`) with the env's `custom_node_id` as
-`BOOT_NODE_ID`, into the env's own build folder, then over UPDI: a chip
+`BOOT_NODE_ID` and its `NODE_TYPE` as `BOOT_NODE_TYPE`, into the env's own
+build folder, then over UPDI: a chip
 erase, the bootloader, and the env's fuses. The chip erase takes the
-application too. Then Upload puts the application on over UPDI with `-D`;
-`scripts/node_console.py --env <nodeN> flash` writes it through the
+application too. Then Upload puts the application on over UPDI with `-D`,
+and after it the trailer page (`trailer.hex` in the build folder), as
+`CMD_BOOT_COMMIT` would write it, so the bootloader will run the image;
+`scripts/node_console.py --env <nodeN> flash` writes both through the
 bootloader instead, over the console or the bus. A node runs its application
 only after `CMD_BOOT_RUN` ([nodes](nodes.md) §3).
 
@@ -413,7 +419,10 @@ encodes `custom_config_json` into `data/config.bin`, and
 `custom_mesh_json`, if set, into `data/mesh.bin`. It does the encoding with
 the web package's own encoder (`web/scripts/config-image.ts`,
 `mesh-image.ts`), so it needs pnpm on the PATH and `pnpm install` run in
-`web/`. `uploadfs` replaces the whole filesystem, so it overwrites any
+`web/`. In a worktree whose `web/node_modules` links to another checkout's,
+pnpm's dependency check offers to reinstall that folder; set
+`pnpm_config_verify_deps_before_run=false` for the command. `uploadfs`
+replaces the whole filesystem, so it overwrites any
 config pushed to the controller since; a plain `upload` leaves the
 filesystem alone.
 

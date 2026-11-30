@@ -1,9 +1,9 @@
 # Controller
 
-**Checked against `45350e2`.** To see what may have changed since:
+**Checked against `edd9880`.** To see what may have changed since:
 
 ```bash
-git diff 45350e2 -- src/rp2350/core0/ops/machine.h src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/sequence.h src/rp2350/core0/ops/sequence.cpp src/rp2350/core0/ops/runner.h src/rp2350/core0/ops/runner.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/ipc/shared_state.h
+git diff edd9880 -- src/rp2350/core0/ops/machine.h src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/sequence.h src/rp2350/core0/ops/sequence.cpp src/rp2350/core0/ops/runner.h src/rp2350/core0/ops/runner.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/ipc/shared_state.h
 ```
 
 Commands, replies, status keys and code names are written as the
@@ -86,8 +86,11 @@ Power-on and `reset` run the same sequence:
 2. The state is wiped: no faults, no e-stop, nothing running, position zero,
    nothing homed. The stored config is reloaded, dropping unsaved edits.
 3. Core 1 is released.
-4. The bus sweep (`busSweep()`) makes every node safe and records which nodes are mute.
-5. With no mute node, the default head's axis map is applied.
+4. The boot (`busBoot()`, [bus](bus.md) §6) includes every node the config
+   marks `required` and every touched one that was included; every other id
+   is excluded.
+5. With no node down that counts (`F_BUS`), the default head's axis map is
+   applied.
 6. `ready`.
 
 `reset` restarts the loop, not the chip: USB stays up.
@@ -124,7 +127,7 @@ The faults (`machineFaults()`) are a 16-bit mask; its values are the wire's (`ST
 
 | Bit | Name | Kind | Set when | Clears |
 | --- | --- | --- | --- | --- |
-| `0x0001` | `F_BUS` | held | a node the sweep found mute is not excluded | `bus_exclude`, or a `reset` whose sweep hears it |
+| `0x0001` | `F_BUS` | held | a node is down, not excluded, and `required` or touched; it can rise at runtime, and then tears down what runs | `bus_include` (or `unalarm`) brings it back, or `bus_exclude` |
 | `0x0002` | `F_CONFIG` | held | there is no usable config | a config is adopted (or `uncfg`) |
 | `0x0004` | `F_UNMAPPED` | held | the axis map is not met | it is met; `unalarm` retries it |
 | `0x0008` | `F_LATCHED` | held | an axis stands on its switch | it is off it; `unalarm` starts `recovery` |
@@ -150,7 +153,8 @@ The faults (`machineFaults()`) are a 16-bit mask; its values are the wire's (`ST
 **`unalarm`** clears the event bits, whose cleanup already ran, then fixes the
 held bits in order and stops at the first it can't fix:
 
-1. a mute node: `err degraded`;
+1. every down node that isn't excluded is included again; one that fails:
+   `err degraded`;
 2. an unmet map: retried once, else `err unmapped`;
 3. an axis on its switch: starts `recovery` and answers `ok` once it runs.
 
@@ -159,16 +163,21 @@ e-stop it answers `err estop`: the latch's way out is `unstop`.
 
 **What the controller doesn't see:**
 
-* **A node that resets or makes itself safe** loses its datum: the node
-  clears its datum witness, and only the controller's datum command sets it
-  again. The controller reads the witness each time it binds the node or ends
-  a leg on it, and unhomes the axis when it is gone. Between those reads
-  nothing asks, so a node that resets while a job streams to it, or while a
-  `goto` or a jog runs, still counts as homed until its next bind or leg.
+* **A node that resets** restarts in its bootloader, which answers every
+  application command with `NAK_IN_BOOTLOADER`. The next command the
+  controller relays to it finds that: the node goes down (`reset`), and
+  `F_BUS` rises if it counts. Between relays nothing asks, so a node that
+  resets while a job streams to it, or while a `goto` or a jog runs, still
+  counts as included until the next relay; the datum witness catches it at
+  its next bind or leg end.
+* **A node that makes itself safe** loses its datum: the node clears its
+  datum witness, and only the controller's datum command sets it again. The
+  controller reads the witness each time it binds the node or ends a leg on
+  it, and unhomes the axis when it is gone.
 * **A bus outage longer than the silence timeout** makes the nodes safe while
   the controller still counts them bound and enabled; in a job it keeps
-  streaming to them. `F_BUS` comes only from the boot sweep, so an outage
-  later raises no fault.
+  streaming to them. The nodes' applications keep running, so the outage
+  raises no fault.
 
 ### Teardown
 
@@ -209,6 +218,11 @@ Each pass, in order:
    | facts lost | sets `F_FACTS` |
 
    Then it updates which axes are energised from the nodes' replies.
+
+   **The bus** (`busTick()`) follows: a node a relay found in its bootloader
+   goes down (`reset`), and if that raises `F_BUS`, what runs is torn down.
+   **The host watch** (`hostWatchTick()`) then marks the host lost when DTR
+   is down or nothing arrived for 3 s in a job ([jobs](jobs.md) §6).
 2. **The host's input** (`processSerial()`). Every waiting USB byte: a binary
    record goes to the data plane, the status request is answered, anything else
    builds a text line, run when it ends. Each command and record is
@@ -366,13 +380,13 @@ The kind also says what the command becomes:
 
 | Kind | Becomes | Admitted when | Commands |
 | --- | --- | --- | --- |
-| `any` | nothing that runs | always | `stop`, `feed`, `leg_abort`, `bus_exclude` |
+| `any` | nothing that runs | always | `stop`, `feed`, `leg_abort` |
 | `read` | nothing that runs | always | `get`, `?`, `nodestat`, `ping` |
 | `write` | an instant change: a setting, a switch, a binding | nothing running, the e-stop swept or not latched, and the context IDLE, a paused job, or a manual context whose flag the row carries | `set`, `save`, `select`, `wzero`, `enable`, `laser`, `setorigin`, `reset` |
 | `step` | one step, with no sequence; a `leg` outside PROBE becomes a one-step `leg` or `traverse` sequence | nothing running, no e-stop latched, not in a job | `jog`, `line`, `bez`, `leg` |
 | `sequence` | a sequence | nothing running, no e-stop latched, the context IDLE, no fault but `F_LATCHED` | `home`, `goto`, `mount`, `unmount` |
 | `context` | a context opened or closed, by the handler's rules | no e-stop latched | `probe_map`, `probe_end`, `home_end`, `pause`, `cancel`, `place` |
-| `clear` | faults or the latch cleared | nothing running, the context IDLE | `unalarm`, `unstop` |
+| `clear` | faults or the latch cleared | nothing running, the context IDLE | `unalarm`, `unstop`, `bus_include`, `bus_exclude` |
 
 Flags on a row widen its kind:
 

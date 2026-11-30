@@ -1,9 +1,9 @@
 # Nodes
 
-**Checked against `4924837`.** To see what may have changed since:
+**Checked against `edd9880`.** To see what may have changed since:
 
 ```bash
-git diff 4924837 -- src/node/ include/common.h
+git diff edd9880 -- src/node/ include/common.h
 ```
 
 Commands, replies, status keys and code names are written as the
@@ -42,6 +42,8 @@ Two headers describe a board, both found through the build's `-I` path:
   interrupt vector, the baud, DE, the LED and the console's serial port, as
   `HAL_` macros that expand to register accesses.
 * `board/<chip>/<type>/<type>.h`: one type's pins on that board.
+* `board/<chip>/safe_pins.h`: each type's outputs at their safe levels
+  (`board_safe_pins()`), plain C so the bootloader can use it too.
 
 The type's code includes `"<type>/<type>.h"` and gets whichever board the
 env chose. Nothing selects a board at run time.
@@ -95,6 +97,8 @@ section, on the internal oscillator at 24 MHz. It stays there, answering on
 the bus, until the controller sends `CMD_BOOT_RUN`; nothing has to survive a
 reset to keep it there. It:
 
+* first drives its type's outputs safe (`board_safe_pins()`, below);
+
 * answers `CMD_PING`, and `CMD_GET_TYPE` with `NODE_TYPE_BOOT`;
 * NAKs every application command with `NAK_IN_BOOTLOADER`, ignores stream
   bytes, and so is never bound to a slot;
@@ -108,6 +112,23 @@ reset to keep it there. It:
 only over UPDI. `0xFF` means none: such a node matches only broadcasts, which
 are never answered, and the bootloader refuses `RUN`. It answers nothing, on
 the bus or the console.
+
+**The type** is the byte after it, `0x0BF1` (`BOOT_TYPE_ADDR`), compiled in
+from the env's `NODE_TYPE` with the id; `CMD_BOOT_INFO` reports it. Until the
+application runs, only the bootloader holds the pins, so it drives the outputs
+of that type safe:
+
+| Type | Safe levels |
+| --- | --- |
+| stepper | EN (PD6) high, which disables every driver; STEP (PD4) low |
+| vacuum | the SSR (PD5) and the six servo outputs (PC2, PC3, PD1, PD2, PD4, PD6) low |
+| knife | the oscillator (PD1) and the blower (PD2) low |
+
+One set can't serve every type: PD1 is the knife's oscillator output but a
+stepper's limit or Hall input, and PD6 is a stepper's EN but a vacuum's
+servo. An erased or unknown type drives nothing. Between reset and the
+bootloader's first instructions only the board's resistors hold the pins. A
+stepper's laser gate (PD2, `NODE_HAS_LASER`) is not driven.
 
 **The trailer** is the last flash page: `[magic][length][crc]`. The CRC-32
 covers the id, the start address and the image, so an image built for one
@@ -142,8 +163,8 @@ Three things make a node safe:
 
 * `CMD_DISABLE`: the type's `node_set_enabled(false)`, and the core clears
   `NODE_FLAG_ENABLED` and `NODE_FLAG_DATUM`.
-* `CMD_MAKE_SAFE`: the same, then the type's `node_release()`, and answers
-  with the status payload.
+* `CMD_MAKE_SAFE`: the same, then the type's `node_release()` and the type's
+  safe levels (`board_safe_pins()`), and answers with the status payload.
 * Silence (`NODE_HAS_SILENCE_TIMEOUT`): `node_make_safe()`, as
   `CMD_MAKE_SAFE` with no reply, once after 1 s (`BUS_SILENCE_MS`) without a
   bus byte. The next byte re-arms it. It can't be combined with the console.

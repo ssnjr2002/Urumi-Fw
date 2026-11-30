@@ -84,7 +84,7 @@ can't parse, or no reply in time.
 | jobs | [`pause()`](#commandspause), [`cancel()`](#commandscancel), [`place()`](#commandsplace) |
 
 The other commands in [commands.md](../commands.md) (`unstop`,
-`bus_exclude`, `laser`, `set`, `save`, the motion primitives, …) go
+`bus_include`, `bus_exclude`, `laser`, `set`, `save`, the motion primitives, …) go
 through `send()`.
 
 ### `Commands.send()`
@@ -369,8 +369,8 @@ type AxisNodes = readonly [x: number | null, y: number | null, z: number | null,
 
 **Parameters**
 
-* `map`: a bus id per axis, `null` for none. Each id must be a stepper
-  the config marks present.
+* `map`: a bus id per axis, `null` for none. Each id must be an included
+  stepper axis node.
 
 **Return value**
 

@@ -4,10 +4,10 @@ Every text command the controller answers: every row of its command tables
 (`kCommands` and `kControllerCommands` in
 `src/rp2350/core0/control_plane.cpp`), and every key `get` reads.
 
-**Checked against `d12bc73`.** To see what may have drifted since:
+**Checked against `edd9880`.** To see what may have drifted since:
 
 ```bash
-git diff d12bc73 -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
+git diff edd9880 -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
 ```
 
 Strings are written as the [notation](../README.md#notation) says. Binary
@@ -31,7 +31,7 @@ Each form of a command gets its own synopsis line.
 | --- | --- |
 | [Reads](#reads) | `ping`, `?`, `get`, `cfg`, `pingnode`, `busstat`, `nodestat`, `nodepos`, `vac_switch` |
 | [Lifecycle](#lifecycle) | `stop`, `unstop`, `unalarm`, `reset`, `uncfg`, `seqreset` |
-| [Bus and nodes](#bus-and-nodes) | `bus_exclude`, `bus_enable`, `axes_enable`, `enable`, `disable`, `makesafe`, `slot_map`, `axes_map` |
+| [Bus and nodes](#bus-and-nodes) | `bus_include`, `bus_exclude`, `bus_enable`, `axes_enable`, `enable`, `disable`, `makesafe`, `slot_map`, `axes_map` |
 | [Peripherals](#peripherals) | `vac_servo`, `vac_pump`, `knife_osc`, `knife_blower`, `laser` |
 | [Motion primitives](#motion-primitives) | `step`, `line`, `bez`, `hallscan` |
 | [Homing](#homing) | `home`, `leg`, `leg_abort`, `dummy_leg`, `setorigin`, `home_end` |
@@ -68,7 +68,7 @@ A line whose first word is in neither table answers `err unknown`.
 | `bad_reply` | an answer that doesn't parse |
 | `pending` | the exchange hasn't finished |
 | `excluded` | the node is excluded (`bus_exclude`); nothing was sent |
-| `nak <reason>` | the node refused: `unsupported`, `bad_token`, `bad_arg`, `intent_mismatch`, `busy`, `no_datum` |
+| `nak <reason>` | the node refused: `unsupported`, `bad_token`, `bad_arg`, `intent_mismatch`, `busy`, `no_datum`; `in_bootloader`: the node is in its bootloader, so it has reset, and is now down (`reset`) |
 
 ### Refusals
 
@@ -82,7 +82,7 @@ explains a reason again only where it means something narrower there.
 | `bad_state` | the machine's state doesn't admit it now |
 | `unconfigured` | no valid config |
 | `estop` | the e-stop is latched |
-| `degraded` | the BUS fault: a node is mute; `bus_exclude` it |
+| `degraded` | the BUS fault: a node is down; `bus_include` or `bus_exclude` it |
 | `unmapped` | the slot map is unmet |
 | `bad_node` | not a bus id |
 | `dup` | a node named twice |
@@ -101,8 +101,8 @@ explains a reason again only where it means something narrower there.
 | `too_far` | further than an unhomed axis may move (its `maxTravel`, one turn on a rotary axis), or no heading within `aMaxDeg` |
 | `range` | a number out of range, or a zero interval or budget |
 | `node <id> <result>` | a node the command needed refused or didn't answer; `<result>` as above |
-| `node <id> mute`, `node <id> excluded` | a node the command needed is mute or excluded |
-| `node <id> not_in_config` | the node is not an axis node the config marks present |
+| `node <id> down`, `node <id> excluded` | a node the command needed is down or excluded |
+| `node <id> not_in_config` | the node is not an included axis node |
 
 ## When a command runs
 
@@ -195,7 +195,7 @@ the key is not recognised (older firmware).
 The one group:
 
 ```
-status = state ctx homed enabled head tools unlocked mpos wpos buf busy placed mute excluded touched mesh
+status = state ctx homed enabled head tools unlocked mpos wpos buf busy placed down excluded touched mesh
 ```
 
 The keys, in the order bare `get` lists them. A mask is hex, bit n = bus node
@@ -235,8 +235,8 @@ n (or head n, for `unlocked`), whether mapped or not.
 | `probed` | 1 while a probe height is held for the bound Z | |
 | `pz` | that height, machine steps | `probed=0` |
 | `homecycle` | the cycle a `home` run is in | no run |
-| `mute` | mask: nodes the config names, or touched, that didn't confirm make-safe to the boot sweep | |
-| `excluded` | mask: mute nodes `bus_exclude` named | |
+| `down` | `<id>:<reason>,…`, the nodes not included that should be, empty when none. Reasons: `timeout` no answer; `no_image` the bootloader refused to run the application; `crash` back in its bootloader after it ran; `reset` found in its bootloader at runtime; `unsupported` an application from before the bootloader | |
+| `excluded` | mask: nodes left out of the bus: `bus_exclude`d, or not included at boot | |
 | `touched` | mask: nodes energised or holding a slot, bound or fenced | |
 | `buf` | planner blocks queued | |
 | `busy` | 1 while a step or sequence runs: a command that needs nothing running answers `err busy`; 0 in a paused job. As `STATUS_RSP` | |
@@ -416,17 +416,17 @@ unmapped, de-energised, nothing homed.
 unalarm
 ```
 
-Clears the event faults, then fixes what it can, in order: a mute node, an
-unmet map (retried once), a held limit latch (starts the recovery sequence).
+Clears the event faults, then fixes what it can, in order: every down node
+that isn't excluded (`bus_include`), an unmet map (retried once), a held limit latch (starts the recovery sequence).
 
 **Replies:**
 
 - `ok faults=<hex>`: the faults left
 - `err bad_state`: no fault set
 - `err estop`: use `unstop`
-- `err degraded`: a node is still mute
+- `err degraded`: a node is still down; `get down` says why
 - `err unmapped`: the retry left the map unmet
-- `err node <id> not_homeable|mute|excluded|<result>`: the recovery
+- `err node <id> not_homeable|down|excluded|<result>`: the recovery
   sequence's refusal
 
 **Runs:** `clear`, `needs config`; a fault set
@@ -473,23 +473,48 @@ host sends it before each stream.
 
 ## Bus and nodes
 
+### bus_include
+
+```
+bus_include <id>
+```
+
+Brings a down or excluded node onto the bus, freshly started: a running
+application is made safe and sent to its bootloader, then the bootloader is
+told to run the application, up to three times, and the application is made
+safe. The node's datum is void either way. Excluded nodes are included at
+boot only if the config marks them `required` or they were touched.
+
+**Replies:**
+
+- `ok`: included; `down` and `excluded` cleared
+- `err included`: already included
+- `err down <reason>`: the include failed; the node is down with that reason,
+  as `get down`, and an excluded node stays excluded
+- `err estop`
+- `err bad_node`
+
+**Runs:** `clear`
+
 ### bus_exclude
 
 ```
 bus_exclude <id> …
 ```
 
-Runs without the named mute nodes. Commands to them then answer `excluded`
-until the next reset. With no mute node left unexcluded, the BUS fault clears.
+Runs without the named included or down nodes: each is made safe, its datum
+void; a slot one held is fenced if it doesn't confirm. Commands to them then
+answer `excluded`, `makesafe` excepted, until `bus_include` or the next boot.
+With no down node left unexcluded, the BUS fault clears.
 
 **Replies:**
 
 - `ok`
-- `err not_mute`: a named node isn't mute
+- `err not_included`: a named node is neither included nor down
 - `err bad_node`
 - `err usage`
 
-**Runs:** `any`
+**Runs:** `clear`
 
 ### bus_enable
 
@@ -584,7 +609,7 @@ axes_map
 axes_map <x> <y> <z> <a>
 ```
 
-The axis map: each id must be a stepper axis node the config marks present,
+The axis map: each id must be an included stepper axis node,
 then applied as a `slot_map`. Inside a probe session it ends the session. Bare
 reads it.
 
@@ -772,7 +797,7 @@ fault.
 
 - `ok`
 - `err node <id> not_homeable`: the node's axis has no homing
-- `err node <id> not_in_config|mute|excluded|<result>`
+- `err node <id> not_in_config|down|excluded|<result>`
 - `err busy`: more nodes than legs can run at once
 - `err usage`
 
@@ -1104,7 +1129,7 @@ fault.
 **Replies:**
 
 - `ok`
-- every form: `err node <id> excluded|mute|<result>`, `err usage`
+- every form: `err node <id> excluded|down|<result>`, `err usage`
 - all but `unlock`: `err not_homed`
 - `m a`, `w a`, `unlock`, and `mount` and `probe` turning A:
   `err a_not_homed`
@@ -1145,7 +1170,7 @@ mount <head> <tool id>
 ```
 
 The head takes the tool. On a head whose A has an `unlockRange`
-(`heads[].a.unlockRange`, ignored while that A node is not `present`), its Z
+(`heads[].a.unlockRange`, ignored while that A node is not `required`), its Z
 parks and its A turns past the range, locking the holder. Clears the head's
 work Z.
 
@@ -1155,7 +1180,7 @@ work Z.
 - `err mounted`: the head has a tool; `unmount` first
 - `err no_head`: no such head
 - `err no_tool`: no such tool
-- `err not_homed`, `err a_not_homed`, `err node <id> excluded|mute|<result>`:
+- `err not_homed`, `err a_not_homed`, `err node <id> excluded|down|<result>`:
   the park or turn couldn't start
 - `err usage`
 

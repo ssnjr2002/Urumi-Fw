@@ -1,9 +1,9 @@
 # Config
 
-**Checked against `90984f4`.** To see what may have changed since:
+**Checked against `edd9880`.** To see what may have changed since:
 
 ```bash
-git diff 90984f4 -- src/rp2350/core0/config/ src/rp2350/core0/data_plane.cpp src/rp2350/core0/controller/cmd/config.cpp src/rp2350/core0/cmd/query.cpp web/src/config/ web/scripts/config-image.ts scripts/pio/config_image.py
+git diff edd9880 -- src/rp2350/core0/config/ src/rp2350/core0/data_plane.cpp src/rp2350/core0/controller/cmd/config.cpp src/rp2350/core0/cmd/query.cpp web/src/config/ web/scripts/config-image.ts scripts/pio/config_image.py
 ```
 
 Commands, replies, status keys and code names are written as the
@@ -78,6 +78,10 @@ one place a machine's numbers are written by hand.
   `node.id` and `stepsPerUnit`, each peripheral's `id` and `type`, each
   tool's `id`, and the numbers inside a homing or probe block that is given.
   Anything else left out takes its default.
+* **A node's `required`** (default `true`) says whether the controller
+  raises `F_BUS` while that node is down and not excluded. It doesn't decide
+  whether the node is used: a node is used once it is included on the bus
+  ([bus](bus.md) §6); at boot the controller includes the required ones.
 * **Tools start from presets.** Each key under `tools` is the name of a preset
   in `web/src/config/tools.ts` (`pen`, `knife`, `crease`, `revolver_pen`),
   and its entry overrides only the fields it gives.
@@ -183,12 +187,12 @@ on the wire:
    (section 5), and writes it to flash.
 5. It adopts the decoded config, resets the tool state (`toolsReset`, since
    ids may now name other tools), answers `CFG_ACK`, and runs a soft reset:
-   the bus sweep, the default head's axis map, then a `ready` line.
+   the bus's boot, the default head's axis map, then a `ready` line.
 
 `pushConfig` resolves on `CFG_ACK`; its caller sends nothing until `ready`,
-since the reset discards serial input. A node that doesn't answer the sweep
-shows in the state after, not as a NACK: the config itself was stored. Every
-push voids every datum, since the sweep makes every node safe.
+since the reset discards serial input. A node that doesn't come up shows as
+down in the state after (`get down`), not as a NACK: the config itself was
+stored. Every push voids every datum, since every include restarts its node.
 
 A push is taken only at rest in the idle context: nothing running, no step or
 sequence live, the e-stop swept. Faults don't stop it, so a push is the way
@@ -301,7 +305,7 @@ the fault, leaving only the primitives (`slot_map` still binds nodes for the
 bench).
 
 With a config, the controller maps the default head's axes after every soft
-reset's bus sweep (bus page). A soft reset keeps `g_cfg` and the decoded
+reset's bus boot ([bus](bus.md) §6). A soft reset keeps `g_cfg` and the decoded
 config: flash hasn't changed. Only unsaved edits make it reload (section 6).
 
 ### Decoding
@@ -341,7 +345,7 @@ uses. It runs in two steps:
 | `feed` | a machine feed missing or under 1 mm/s |
 | `z_clearance` | `machine.zClearance` negative |
 | `overcut` | `machine.maxOvercut` negative |
-| `power` | a power node not present or not switchable, or a bad settle or duty |
+| `power` | a power node that isn't a knife oscillator peripheral (or, built with `ACCEPT_LASER_AS_POWER_TOOL`, the laser's node), or a bad settle or duty |
 
 A push decodes into a second struct (`machineCfgStage`), so the active config
 is untouched until the commit succeeds and `machineCfgAdopt` promotes it.

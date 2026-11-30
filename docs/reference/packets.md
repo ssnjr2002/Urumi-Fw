@@ -5,10 +5,10 @@ records the host sends, the replies the controller sends back, and how the
 two share one serial stream with the text commands of
 [commands.md](commands.md).
 
-**Checked against `f1f4c59`.** To see what may have drifted since:
+**Checked against `edd9880`.** To see what may have drifted since:
 
 ```bash
-git diff f1f4c59 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
+git diff edd9880 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
 ```
 
 The controller's side is `src/rp2350/core0/usb_protocol.h`; the host's,
@@ -126,7 +126,7 @@ place of the text, is retired and never sent.
 | `NACK_TOOL_LIST` | `0x0C` | yes | a tool preflight already declared, or one it never declared | `TOOL_HDR` |
 | `NACK_TOOL_UNKNOWN` | `0x0D` | yes | a tool id the config doesn't have | `TOOL_HDR`, `LAYER_HDR` |
 | `NACK_TOOL_CHANGE` | `0x0F` | no | the job holds for a tool change; the header was not taken | the job stream |
-| `NACK_TOOL_UNAVAILABLE` | `0x10` | yes | the head, its A, its nodes or the tool's power node can't run the tool, or the laser's node is mute or excluded | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR` |
+| `NACK_TOOL_UNAVAILABLE` | `0x10` | yes | the head, its A, its nodes or the tool's power node can't run the tool, or the laser's node is down or excluded | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR` |
 | `NACK_OUT_OF_RANGE` | `0x11` | yes | outside the travel: no origin fits, past the work area or soft range, or the mesh takes Z out | `TOOL_HDR`, `BEZIER`, `CJOG` |
 | `NACK_NOT_HOMED` | `0x12` | yes | an axis it needs isn't homed, or a head's Z or A has no origin | `JOB_HDR`, `TOOL_HDR`, `CJOG` |
 | `NACK_NO_CONFIG` | `0x13` | yes | no valid config, or the config lacks a value this needs: `softLimits`, limits, a feed, the axis | every record |
@@ -168,8 +168,8 @@ Opens a job from IDLE.
 | --- | --- |
 | `NACK_BAD_STATE` | not IDLE: text `not idle` (a job open), else the state's name |
 | `NACK_NO_CONFIG` | no config, or soft limits off on X or Y |
-| `NACK_NOT_HOMED` | X, Y or a present head's Z not homed |
-| `NACK_TOOL_UNAVAILABLE` | a configured laser's node is mute or excluded |
+| `NACK_NOT_HOMED` | X, Y or an included head's Z not homed |
+| `NACK_TOOL_UNAVAILABLE` | a configured laser's node is down or excluded |
 | `NACK_BAD_FIELD` | a version other than 1, or a tool count outside 1–4 |
 | `NACK_BUSY` | IDLE, but a jog still holds the planner |
 
@@ -194,7 +194,7 @@ One per tool in preflight, then one after each new layer's `LAYER_HDR`.
 | `NACK_BAD_FIELD` | a box not finite or with min above max |
 | `NACK_TOOL_LIST` | in preflight, a tool already sent; after it, a tool not sent in preflight |
 | `NACK_TOOL_UNKNOWN` | a tool id the config doesn't have |
-| `NACK_TOOL_UNAVAILABLE` | the head doesn't exist, or has no A for a tangential or chamber tool; in preflight, the tool's power node is mute or excluded |
+| `NACK_TOOL_UNAVAILABLE` | the head doesn't exist, or has no A for a tangential or chamber tool, or the tool's power node is down or excluded |
 | `NACK_NOT_HOMED` | in preflight, the head's A not homed where the tool or a tool change needs it |
 | `NACK_OUT_OF_RANGE` | no origin fits the tool on an axis; in preflight, none keeps this and the earlier tools in range; after it, the current origin doesn't. The text names the axis and side. |
 | `NACK_TOOL_CHANGE`, `NACK_BAD_STATE`, … | after preflight, as `LAYER_HDR`'s layer opening |
@@ -349,7 +349,7 @@ key ([commands.md](commands.md#get)).
 
 | Fault bit | Fault | Clears |
 | --- | --- | --- |
-| `0x0001` | BUS | by itself, once no mute node is left unexcluded |
+| `0x0001` | BUS | by itself, once no down node that counts is left unexcluded (`bus_include`, `bus_exclude`, `unalarm`) |
 | `0x0002` | CONFIG | by itself, once a config is usable |
 | `0x0004` | UNMAPPED | by itself, once the slot request is met |
 | `0x0008` | LATCHED | by itself, once no axis stands on its switch |
@@ -417,6 +417,6 @@ Neither goes through the seq or the abort barrier.
 ## Boot
 
 A cold boot, `reset` and an accepted `CFG_SET` run the same sequence: input
-is discarded, a banner line, the bus sweep, the config's default map (unless
-a node is mute), then an unrequested `ready` line. `ready` means the sequence is done. Send nothing
+is discarded, a banner line, the bus's boot (each node included or
+excluded), the config's default map (unless a node that counts is down), then an unrequested `ready` line. `ready` means the sequence is done. Send nothing
 between `reset` or `CFG_ACK` and `ready`. USB stays up throughout.

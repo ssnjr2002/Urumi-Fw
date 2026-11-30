@@ -61,7 +61,7 @@ axis standing on its switch; after a failed home, clear the fault with
 | --- | --- |
 | `→ err node <id> not_in_config` | no axis in the config uses that node |
 | `→ err node <id> not_homeable` | its axis has no `homing` block |
-| `→ err node <id> mute`, `→ err node <id> excluded` | the node is silent, or excluded from the bus |
+| `→ err node <id> down`, `→ err node <id> excluded` | the node is down (`get down` says why), or excluded from the bus |
 | `→ err usage` | a node named twice, or a malformed form |
 
 **Following a run.** `get homing homecycle homefail homenode`; each key reads

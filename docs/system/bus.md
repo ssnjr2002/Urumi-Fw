@@ -1,9 +1,9 @@
 # Bus
 
-**Checked against `dd7d63b`.** To see what may have changed since:
+**Checked against `edd9880`.** To see what may have changed since:
 
 ```bash
-git diff dd7d63b -- include/common.h src/rp2350/core1/bus/ src/rp2350/core1/rpc_server.cpp src/rp2350/core1/core1.cpp src/rp2350/core0/ops/bus.cpp src/rp2350/core0/ops/slot_map.cpp src/rp2350/core0/ops/axes_map.cpp src/rp2350/core0/ops/position.cpp src/node/rs485/ src/node/main.cpp src/node/dispatch.cpp
+git diff edd9880 -- include/common.h src/rp2350/core1/bus/ src/rp2350/core1/rpc_server.cpp src/rp2350/core1/core1.cpp src/rp2350/core0/ops/bus.cpp src/rp2350/core0/ops/slot_map.cpp src/rp2350/core0/ops/axes_map.cpp src/rp2350/core0/ops/position.cpp src/node/rs485/ src/node/main.cpp src/node/dispatch.cpp
 ```
 
 Commands, replies and code names are written as the
@@ -218,8 +218,7 @@ then applies the same ids as a slot map (`axesMapApply()`):
    not engaged, so the request stays unmet until `unalarm` re-checks
    (`axesMapRetry()`).
 
-The axes map needs a config: every id must be an axis node the config marks
-present. `select`
+The axes map needs a config: every id must be an included axis node. `select`
 applies a head's map.
 
 An axis is bound while its slot holds the node the axes request names and is
@@ -261,8 +260,8 @@ A command frame is a run of words with the ninth bit 1:
 written with its bootloader (`BOOT_NODE_ID`, [nodes](nodes.md) §3); `0xFF`
 means none, and such a node answers nothing.
 The controller addresses ids 1 to 8 (`BUS_ADDR_MAX`): its masks of nodes are
-16 bits wide, and the sweeps walk every id, each absent one costing a 20 ms
-timeout.
+16 bits wide, and the boot and the e-stop sweep walk every id, each absent
+one costing a 20 ms timeout.
 
 **Broadcast.** A frame to 0xFF (`BUS_ADDR_BROADCAST`) is acted on by every node
 and answered by none: replies would collide. Only an allowlisted command may
@@ -294,7 +293,7 @@ are big-endian.
 | Command | Payload | Does | Reply |
 | --- | --- | --- | --- |
 | `CMD_ENTER_BOOT` | none | application: resets into the bootloader | ack |
-| `CMD_BOOT_INFO` | none | | `[id][version][image valid][length u32][crc u32]` |
+| `CMD_BOOT_INFO` | none | | `[id][version][image valid][length u32][crc u32][type]` |
 | `CMD_BOOT_INVALIDATE` | none | wipes the trailer, so `RUN` refuses | ack |
 | `CMD_BOOT_WRITE` | `[addr u32][data…]` | buffers a chunk; the chunk that completes a page erases and writes it | ack, or `NAK_BAD_ARG` |
 | `CMD_BOOT_COMMIT` | `[length u32][crc u32]` | writes the trailer and checks the image against it | ack, or `NAK_BOOT_BAD_CRC` |
@@ -355,11 +354,12 @@ the wire ([cores](cores.md)).
 **The bus to Core 1:** the answer to a command frame, and the probe vacuum's
 answer to a stream byte.
 
-**Core 0 to the bus,** through the RPC: the slot map, the axes map, the boot
-sweep, and every node command. Core 0 owns which node is in which slot; Core 1
+**Core 0 to the bus,** through the RPC: the slot map, the axes map, includes,
+and every node command. Core 0 owns which node is in which slot; Core 1
 only sends what it is asked.
 
-**The host to Core 0:** `slot_map`, `axes_map`, `makesafe`, `bus_exclude`,
+**The host to Core 0:** `slot_map`, `axes_map`, `makesafe`, `bus_include`,
+`bus_exclude`,
 `bus_enable`, `pingnode`, `nodestat`, `busstat`
 ([commands](../reference/commands.md), Bus and nodes).
 
@@ -367,23 +367,69 @@ only sends what it is asked.
 
 ### Boot
 
-1. **A node** boots in its bootloader, where it answers ping and type and
-   NAKs the rest with `NAK_IN_BOOTLOADER`; it runs its application only on
-   `CMD_BOOT_RUN`. The controller does not send it yet, so the sweep finds
-   such a node refusing; `scripts/node_console.py` can run it. Its
-   application boots disengaged.
+1. **A node** boots in its bootloader, which first drives its type's outputs
+   safe ([nodes](nodes.md) §3), then answers ping and type and NAKs the rest
+   with `NAK_IN_BOOTLOADER`; it runs its application only on `CMD_BOOT_RUN`.
+   Its application boots disengaged.
 2. **Core 1** starts its port, and after Core 0's first wipe sends an empty
    stream byte so every node's parser starts clean ([cores](cores.md) §3).
-3. **Core 0** sweeps the bus (`busSweep()`): make-safe to every id from 1 to 8.
-   A node the config names, or one the controller had touched, that does not
-   confirm is mute (`busMute()`). A mute node not excluded holds the bus fault
-   (`F_BUS`); `bus_exclude` runs without it.
+3. **Core 0** boots the bus (`busBoot()`): it includes every node the config
+   marks `required`, and every touched node that was included; it sends
+   every other touched node to its bootloader (`CMD_ENTER_BOOT`); every id it
+   doesn't include is excluded. A node whose include fails is down and not
+   excluded, so it holds the bus fault (`F_BUS`).
 4. **Core 0** applies the config's default map through the axes map (§3).
    Without a config nothing is requested and nothing is bound.
 
 A soft reset forgets the slot and axes requests but keeps the slot table, its
-bindings and its fences; only power-on clears them. The boot sweep then frees
-every slot whose node confirms.
+bindings and its fences; only power-on clears them. The boot then frees every
+slot whose node confirms its make-safe.
+
+### Include and exclude
+
+A node is **included** once an include succeeds; only included nodes are
+used. Two flags per id say why one isn't:
+
+| Flag | Set by | Cleared by |
+| --- | --- | --- |
+| down, with a reason | a failed include; a node found in its bootloader at runtime | a successful include |
+| excluded | `bus_exclude`; at boot, every id not included | a successful include |
+
+**An include** (`busInclude()`, `bus_include`, `unalarm`, the boot):
+
+1. `CMD_GET_TYPE`. If the application answers: make-safe, `CMD_ENTER_BOOT`,
+   and `GET_TYPE` must then answer `NODE_TYPE_BOOT`.
+2. `CMD_BOOT_RUN`, wait for a type that isn't `NODE_TYPE_BOOT`, make-safe; up
+   to three `RUN`s.
+3. The datum is void either way.
+
+Each wait pings every 20 ms for up to 300 ms (`BUS_INCLUDE_WAIT_MS`); on the
+bench a node answers in under 90 ms.
+
+| Down reason | Means |
+| --- | --- |
+| `timeout` | no answer: absent, unplugged, or no identity |
+| `no_image` | the bootloader NAKed `RUN` |
+| `crash` | back in its bootloader after a good `RUN` |
+| `reset` | found in its bootloader at runtime |
+| `unsupported` | NAKed `ENTER_BOOT`: an application from before the bootloader |
+
+**An exclude** (`busExclude()`): make-safe, unbind, datum void. A slot the
+node held is fenced if the make-safe doesn't confirm. Core 1 then refuses
+every request to an excluded id but make-safe (`excluded`); an include lifts
+that for the id it is talking to.
+
+**`F_BUS`** is a node that is down, not excluded, and `required` or touched.
+It is held, but rises at runtime too.
+
+**A node found reset:** a relay to an included node that gets
+`NAK_IN_BOOTLOADER` answers `nak in_bootloader`, and Core 1 records it
+(`rpcTakeResets()`). The main loop's next pass (`busTick()`) marks the node
+down (`reset`) and voids its datum; when that raises `F_BUS`, what runs is
+torn down. The command is not retried: the restarted node has no datum, slot
+or energy. A reset seen only by Core 1's own traffic (the e-stop sweep, the
+probe leg's poll), or between relays during a stream, is caught later, by the
+next relay or the datum witness.
 
 ### E-stop
 
@@ -422,7 +468,8 @@ bound. The next engage, or a status read, finds it.
 | The slot request | `slotReq` | `slot_map`, `axes_map`, `makesafe`; the soft reset forgets it | `slotMapComplete()`, the retry |
 | The axes request, pending axes | `axesReqAt()`, `axesReqPending()` | `axes_map`, `select`, the default map, `makesafe` | the axes map, `axes_map` |
 | Which nodes are energised | `nodeEnabled` | Core 1, from confirmed answers ([cores](cores.md)) | Core 0 |
-| Mute, excluded | `busMute()`, `busExcluded()` | the boot sweep; `bus_exclude` | the bus fault, the RPC's refusal |
+| Down, excluded | `busDown()`, `busDownReason()`, `busExcluded()` | includes, `busTick()`; `bus_exclude` | the bus fault, the RPC's refusal, `get down` |
+| Nodes found reset | `rpcTakeResets()` | Core 1, on `NAK_IN_BOOTLOADER` | `busTick()` |
 | Last sent | `takeSent()` | every write to the port | the keep-alive |
 | Receive errors | `busFerrCount`, `busOvfCount`, `busCrcCount` | the node | `busstat` (`CMD_BUS_STATS`) |
 
@@ -471,7 +518,7 @@ bound. The next engage, or a status read, finds it.
 | `src/rp2350/core1/bus/packet.*` | frames, answers, broadcast, the e-stop sweep |
 | `src/rp2350/core1/rpc_server.cpp` | one node transaction per RPC request |
 | `src/rp2350/core1/core1.cpp` | the keep-alive, the e-stop sweep's order |
-| `src/rp2350/core0/ops/bus.*` | the boot sweep, mute and excluded |
+| `src/rp2350/core0/ops/bus.*` | the boot, include and exclude, down and excluded |
 | `src/rp2350/core0/ops/slot_map.*` | the slot request and its apply |
 | `src/rp2350/core0/ops/axes_map.*` | the axes request, the type checks |
 | `src/rp2350/core0/ops/position.*` | the slot table, the fence, the axis views |
