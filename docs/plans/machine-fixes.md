@@ -1,6 +1,6 @@
 # Machine fixes
 
-**Open.** Branch 1 is merged; branches 2 and 3 are planned.
+**Open.** Branches 1 and 2 are merged; branch 3 is planned.
 
 Small fixes and improvements found running the machine, one section per
 branch.
@@ -150,7 +150,21 @@ the mount position.
 
 ### Status
 
-planned
+merged
+
+### Outcome
+
+* **Deviations:** the reset reaches placement through a counter,
+  `framesWorkXYResets()` in `ops/frames`, since `ops` can't call up into
+  `controller/seq/place.cpp`; placement stores it at `place set` and drops
+  `lastOff` once it moves. The two fixes landed as one `fix(pico)` commit.
+  A zero-only change also skips the full stop's X/Y homed, mount position,
+  jog feed and A checks. `machine/positioning.md` needed no change.
+* **On the machine:** knife on head 0, `demo.svg`'s knife layer, cut in the
+  air: placement after `wclear` started at the boot point 54.612, 5.000;
+  the change held in TOOL_WAIT with the knife still on, no move to `mount`,
+  A unturned; `jog z -5`, `wzero z`, Resume ran all 5 records.
+* **Unblocks:** branch 3, `feature/wclear-axes`.
 
 ## Branch 3: `feature/wclear-axes`
 
