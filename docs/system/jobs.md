@@ -1,9 +1,9 @@
 # Jobs
 
-**Checked against `6a2d21e`.** To see what may have changed since:
+**Checked against `2f48dd6`.** To see what may have changed since:
 
 ```bash
-git diff 6a2d21e -- src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
+git diff 2f48dd6 -- src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
 ```
 
 Commands, replies and code names are written as the
@@ -213,7 +213,9 @@ The handoff tries to save the operator work. If the previous job was placed
 somewhere that is still a valid origin for this job, the dot goes back
 there, on the theory that the material probably hasn't moved. If not, it
 goes to the nearest valid position (or, with a work area configured, the
-lowest valid one).
+lowest valid one). Once the work zero's X and Y have been reset since that
+placement (`wclear`, or a config change to X or Y), the previous placement
+is forgotten, and the dot starts as it would after boot.
 
 The operator then jogs the dot until it sits on the material's corner. The
 jogs are limited to the window of valid positions, so the dot can't be moved
@@ -340,6 +342,11 @@ ready for the operator:
    holder can open;
 5. moves to the configured `mount` position, where the operator can reach
    the head.
+
+If the right tool is already mounted on the head and only its Z zero is
+missing, for example after a `wclear`, the controller selects the head and
+parks every Z, then waits: the tool stays on, A doesn't turn, and the head
+doesn't go to `mount`.
 
 (If the tool turns out to be ready by the time the sequence starts, it
 skips all that and goes straight back.)
@@ -794,7 +801,7 @@ while running the queue.
 | `PAUSED` | `BUFFERING` | Core 0 | a layer header at the resume point |
 | `BUFFERING`, `PAUSED` | `TOOL_CHANGE` | Core 0 | a header whose tool isn't ready, with nothing queued |
 | `RUNNING` | `TOOL_CHANGE` | Core 1 | the same, once the queue runs dry |
-| `TOOL_CHANGE` | `TOOL_WAIT` | Core 0 | the head is at `mount` |
+| `TOOL_CHANGE` | `TOOL_WAIT` | Core 0 | the head is at `mount`, or, with the tool mounted and only its Z zero missing, the Zs are parked |
 | `TOOL_CHANGE`, `TOOL_WAIT` | `BUFFERING` or `PAUSED` | Core 0 | the tool is ready |
 | any, moving | `ABORTING` | Core 1 | ABORT or an alarm |
 | `ABORTING` | idle | Core 0 | at rest, after the lift |
@@ -845,7 +852,7 @@ JOGGING, and the job's stage is kept underneath until the jog ends
 | the current tool and head (`curTool`, `curHead`), the held layer header | Core 0, data plane | Core 0 |
 | the valid origins (`preX`, `preY`) and the job's box | Core 0, during preflight | placement |
 | the work zero for X and Y | Core 0, `place set` | everything that moves |
-| the last placed corner (`lastOff`) | Core 0, `place set` | the next job's handoff |
+| the last placed corner (`lastOff`) | Core 0, `place set`; dropped once the work XY is reset | the next job's handoff |
 | which tool is on each head | `mount`, a tool change | preflight, layers |
 
 ## 14. Decisions
