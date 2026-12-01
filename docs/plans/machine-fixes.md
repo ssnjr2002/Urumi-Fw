@@ -1,6 +1,6 @@
 # Machine fixes
 
-**Closed.** Every branch is merged.
+**Open.** Branch 4 is planned; the others are merged.
 
 Small fixes and improvements found running the machine, one section per
 branch.
@@ -223,4 +223,54 @@ merged
   bare `wzero` refused on a set X; `wclear z` with the anchor
   `err no_head`. `wclear z` in TOOL_WAIT was checked in the simulator only,
   not on the machine.
-* **Unblocks:** nothing; the plan is closed.
+* **Unblocks:** nothing.
+
+## Branch 4: `fix/layer-z-range`
+
+Seen on the machine: Z zeroed with the tip at the top of its travel, then a
+job. The layer was taken, its first record was refused `OUT_OF_RANGE` "mesh
+takes z out", the session ended, and the job was left in `BUFFERING` for
+Cancel or Abort.
+
+### Plan
+
+* **Type:** fix. **Depends on:** nothing.
+* **Causes:**
+  * The layer's tool header checks X and Y only
+    ([data_plane.cpp:499-510](../../src/rp2350/core0/data_plane.cpp)). Z is
+    first checked at a record, on the lift, travel and plunge
+    ([planner/queue.cpp:680-690](../../src/rp2350/core0/planner/queue.cpp)).
+  * `PQ_SOFT_LIMIT` covers Z on a lift, plunge or travel, the mesh on a
+    curve, A's range and a blade's swing past X or Y. `plannerNack()` names
+    them all "mesh takes z out"
+    ([data_plane.cpp:257](../../src/rp2350/core0/data_plane.cpp)).
+* **Decisions:**
+  * A layer whose heights don't fit at the head's zero isn't ready, as an
+    unzeroed head isn't ([data_plane.cpp:461](../../src/rp2350/core0/data_plane.cpp)).
+    It holds in the zero-only tool change (branch 2): Zs parked, tool left
+    on, `TOOL_WAIT`. The operator re-zeros (`wclear z`, `wzero z`) and
+    resumes; the header is checked again. Nothing new on the wire, and the
+    session's `tool` hold covers it.
+  * Checked: the travel height (`clearZ()`) and cut height (`cutZ()`)
+    ([queue.cpp:483-484](../../src/rp2350/core0/planner/queue.cpp)), each
+    with the mesh's lowest and highest offset over the layer's box, against
+    Z's soft range. The records are still checked as today.
+  * The tool header's box is kept with the layer, so a layer resumed by its
+    header alone (`PAUSED`, `TOOL_WAIT`) is checked too.
+  * `NACK_TOOL_CHANGE` says why: `tool`, `zero`, `z high` or `z low`. The
+    record refusal names its move: `z lift`, `z plunge`, `z travel`,
+    `z mesh`, `a range`, `a swing`.
+  * The host: the session's `tool` hold carries the refusal text, and the
+    demo's job line shows it ("zero Z: z high").
+* **Files:** `data_plane.cpp`, `planner/queue.*`, `ops/mesh.*`;
+  `web/src/link/session.ts`, `web/src/transport/sim.ts`, `web/demo/index.js`,
+  `web/test/wire/link/job-session.test.ts`.
+* **Doc pages:** `system/jobs.md` (§1 range checks after preflight, §3 tool
+  change, §4 checks on the curves, §7), `reference/host-api/session.md`.
+* **Checks:** `pio run -e pico`; `web/` checks. On the machine: Z zeroed at
+  the top, a one-layer job holds in `TOOL_WAIT` at the layer, `wclear z`,
+  `wzero z` lower, Resume runs it.
+
+### Status
+
+planned
