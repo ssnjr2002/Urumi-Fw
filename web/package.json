@@ -1,6 +1,6 @@
 {
   "name": "urumi-host",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Host control backend for urumi.",
   "type": "module",
   "sideEffects": false,
