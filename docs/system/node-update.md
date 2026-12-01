@@ -40,7 +40,8 @@ The node's flash sets the pace, at about 35 ms a page written: the erase and
 write take most of it, the bus a few milliseconds. USB moves a page in well
 under a millisecond, so a deeper window than two pages would buy nothing. A
 read runs at about 48 KB/s. The records are in
-[packets](../reference/packets.md#node-flash), the commands in
+[packets](../reference/packets.md#node-flash), how they cross the USB in
+[wire](wire.md#10-node-flash) §10, the commands in
 [commands](../reference/commands.md#node-flash), and what Core 0 and Core 1
 do with them in [bus](bus.md) §6, Node flash.
 
@@ -66,7 +67,7 @@ records over USB:
    from here the node won't run an image until a new one is committed. The
    bootloader would also erase it at the first page written.
 6. **Write** the pages, two in flight, after a `SEQRESET`. Each page is acked
-   once the node has written it.
+   once the node has written it ([wire](wire.md#10-node-flash) §10).
 7. **Commit** with `nodeflash_commit <len> <crc>`: the bootloader writes
    the trailer with that length and CRC, then checks it as at boot, by
    computing its own CRC over the written image. A mismatch leaves a trailer

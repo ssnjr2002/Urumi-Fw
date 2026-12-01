@@ -389,7 +389,8 @@ Reads and writes a node's application flash, through its bootloader, while
 the node-flash context is open on it: `nodeflash <id>` opens it,
 `nodeflash_end` closes it ([commands.md](commands.md#nodeflash)). Outside
 the context each record answers `NACK_BAD_STATE`, its text the state's name.
-The sender is `scripts/nodeflash.py`, not the host library;
+The sender is `scripts/nodeflash.py`, not the host library. How a sender
+paces and resends pages is in [wire](../system/wire.md#10-node-flash);
 [node update](../system/node-update.md) covers a whole update.
 
 | Record | Magic | Direction | Bytes |
@@ -415,15 +416,12 @@ flash page, and every address and length is a whole number of pages.
 
 * **The ACK comes when the node has written the page,** not when the
   controller has it. The controller holds two pages, one on the bus and one
-  waiting, so a host keeps at most two unconfirmed; a third answers
-  `NACK_FULL`.
+  waiting; a third answers `NACK_FULL`.
 * **The seq** works as the job stream's, counted from the pages already
   waiting: a page with another seq is a resend, answered with an ACK of the
-  unchanged `expectedSeq` and not written again. Send `SEQRESET` before the
-  first page, not while pages wait.
+  unchanged `expectedSeq` and not written again.
 * **A node failure** answers `NACK_NODE` and drops the page waiting behind
-  it. The host resends from the oldest unconfirmed page; a page always
-  rewrites whole.
+  it.
 * **The first page written wipes the node's trailer,** so the node won't run
   until `nodeflash_commit` checks the image and writes it again.
 

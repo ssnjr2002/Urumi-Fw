@@ -1,19 +1,20 @@
 # Wire
 
-**Checked against `0d5cf2b`.** To see what may have changed since:
+**Checked against `5c739a1`.** To see what may have changed since:
 
 ```bash
-git diff 0d5cf2b -- src/rp2350/core0/core0.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/usb_protocol.h web/src/link/
+git diff 5c739a1 -- src/rp2350/core0/core0.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/usb_protocol.h src/rp2350/core0/host_watch.cpp web/src/link/ web/src/transport/ scripts/nodeflash.py
 ```
 
 Commands, replies, status keys and code names are written as the
 [notation](../README.md#notation) says.
 
 The wire is the USB link between the host and the controller. One serial
-stream carries five kinds of traffic: text commands and their replies, a
-binary status reply, the job stream, continuous jog, and config transfers.
-The controller's end is Core 0's byte routing and its data plane; the host's
-end is the link library in `web/src/link/`.
+stream carries six kinds of traffic: text commands and their replies, a
+binary status reply, the job stream, continuous jog, config transfers, and
+node flash. The controller's end is Core 0's byte routing and its data
+plane. The host's end is the link library in `web/src/link/` for all but
+node flash, which `scripts/nodeflash.py` sends.
 
 This page is how an exchange runs at each end. The byte layouts, reply codes
 and the order the controller checks a record in are in
@@ -51,22 +52,24 @@ it is not a UART:
 
 ### Controller
 
-Core 0 reads every waiting byte in `processSerial()` (`core0.cpp`) and sends
-it one of three ways:
+Core 0 reads every waiting byte in `processSerial()` (`core0.cpp`). Each
+byte counts as the host heard (`hostWatchHeard()`, §6), and goes one of
+three ways:
 
 1. **The data plane** (`dataPlaneConsume()`, `data_plane.cpp`) takes a byte
    that opens one of its messages, and every byte of a message under way. A
    message under way takes its bytes by count, without looking at them. The
    data plane has two receivers: one for the fixed-size records (the job's
-   headers and `BEZIER`, and `CJOG`), and one for the config transfer, whose
-   length comes in its header. `CFG_GET`, `ABORT`, `CJOG_STOP` and `SEQRESET`
-   are one byte each and handled at once.
+   headers and `BEZIER`, `CJOG`, and the node-flash records), and one for the
+   config transfer, whose length comes in its header. `CFG_GET`, `ABORT`,
+   `CJOG_STOP` and `SEQRESET` are one byte each and handled at once.
 2. **`STATUS_REQ`** is one byte, answered at once with `STATUS_RSP`.
 3. **Anything else is text**, an unknown byte with bit 7 set included. Bytes
    build a line until `\n` or `\r`; then `handleCommand()` runs it.
 
-Between passes over the input, `dataPlaneTick()` sends held-back ACKs, ends
-a stalled transfer, and drops a half-received record. Where this sits in
+Between passes over the input, `dataPlaneTick()` sends held-back ACKs, a
+jog's reply that waited on the machine (§8), and node flash's replies
+(§10); it also ends a stalled transfer and drops a half-received record. Where this sits in
 Core 0's loop is in [controller.md](controller.md).
 
 ### Host
@@ -102,6 +105,9 @@ goes back to reading frames. So does a text line over 512 bytes, and a
 | `status` | `STATUS_RSP` | latest |
 | `text` | text lines | ordered |
 | `cfg` | `CFG_RDY`, `CFG_ACK`, `CFG_NACK`, `CFG_DATA` | ordered |
+
+The demux doesn't know the node-flash frames: the library never asks for
+them, and a stray one would be dropped byte by byte as unknown.
 
 `Link`'s methods are grouped by plane: text, status, the job stream, jog
 and config, each in a section below.
@@ -174,21 +180,23 @@ replies are in [commands.md](../reference/commands.md).
 
 ### Host
 
-* `Link._command(text)` sends a line and waits for the reply, 1 s by
-  default; on timeout it returns `""`. One command is outstanding at a
+* Every command goes through `Link._command(text)`, internal, which sends
+  a line and waits for the reply, 1 s by default; on timeout it returns
+  `""`. One command is outstanding at a
   time. Replies come back in the order the lines went out, so the link
   keeps a list, in that order, of who each awaited line belongs to.
 * `estop()` sends `stop` at once, never behind a command waiting for its
   reply. Its `ok` goes on the list as a line nobody reads, and is dropped
   when it arrives.
-* `reset` reads its `ok`, then drops lines through `ready`.
+* `reset` reads its `ok`, then drops lines through `ready`, for up to 5 s.
 * Before sending, a command empties the text sink. A line still there is
   an estop's `ok`, dropped, or left over from a command that timed out or a
   reply of more than one line, counted in `textDesyncs`, which should stay
   0.
-* `commands.ts` holds `Commands`, from `link.commands()`: one method per
-  command, each parsing its reply and throwing `CommandError` on a refusal.
-  `onReady` waits for the status's `busy` to be false before sending.
+* `commands.ts` holds `Commands`, from `link.commands()`, the same object
+  on every call: one method per command, each parsing its reply and
+  throwing `CommandError` on a refusal. Its `onReady` has the same methods,
+  each sent once the status's `busy` is false.
 
 ## 6. Status
 
@@ -198,13 +206,25 @@ replies are in [commands.md](../reference/commands.md).
 The reply, `STATUS_RSP`, describes one moment on the controller. Its fields
 are in [packets.md](../reference/packets.md#status).
 
+**The host watch.** While a job is open, the controller counts the host lost
+after 3 s with no byte from it (`HOST_TIMEOUT_MS`), or when the port's DTR
+drops; any byte counts, so the status poll is what keeps a quiet host
+heard. What a lost host does to a job is in
+[controller.md](controller.md) and [jobs.md](jobs.md).
+
 ### Host
 
-* The link sends `STATUS_REQ` every `statusPollMs` on its own.
+* The link sends `STATUS_REQ` every `statusPollMs` on its own, 100 ms by
+  default, from 10 ms up to a third of `HOST_TIMEOUT_MS`, so one lost poll
+  never loses the host.
 * `status` is the latest sample, with no round trip; `freshStatus()` waits
-  for the next one.
+  for the next poll's, sending nothing; `onStatus()` hands every sample to a
+  listener until it's turned off or the port closes.
+* The poll's timer, and every other timer in the library, runs on a Worker
+  where there is one (`clock.ts`): a browser slows a background tab's
+  timers to once a second or less, which would starve the host watch.
 
-A job session polls status every 100 ms while it streams, after each batch.
+A job session never asks for status itself; it reads the link's samples.
 
 ## 7. The job stream
 
@@ -236,7 +256,8 @@ changes, is in [jobs.md](jobs.md). This section is how the records cross.
 
 * **A seq reset.** A session sends `SEQRESET` and waits for its `ACK(0)`
   before a job and before each resume, so every run of frames starts from
-  seq 0.
+  seq 0. A session that takes over a job paused on the controller sends
+  nothing until its resume.
 * **The window.** A session keeps up to 16 records in flight. Each record is stamped with the next seq as it enters
   the window, and kept until it is ACKed. A resend comes from that copy.
 * **An ACK** moves the window forward by the difference between its seq and
@@ -244,7 +265,8 @@ changes, is in [jobs.md](jobs.md). This section is how the records cross.
   flight, so a repeated or stale ACK moves nothing.
 * **A resend** starts again from the oldest record in flight: after 200 ms
   without a reply, after `NACK_CRC`, and after `NACK_FULL`, `NACK_BUSY` or
-  `NACK_ABORTING` with a 50 ms wait.
+  `NACK_ABORTING` with a 50 ms wait. After 3 s with no progress the
+  session stops resending and holds until the status shows the job again.
 * **`abort()`** sends `ABORT` without waiting.
 
 The job session (`Session`, `session.ts`) is the one sender every job uses.
@@ -265,9 +287,14 @@ within 150 ms (`CJOG_DEADMAN_MS`) or the jog stops. All directions zero, or
 
 ### Host
 
-`cjog()` sends one packet; a caller repeats it faster than 150 ms while the
-operator holds the jog. `cjogStop()` sends `CJOG_STOP`. Both send without
-waiting; the replies arrive on the `jog` sink.
+`cjog()` sends the packet and returns a `CJog`, which resends it every
+50 ms, a third of the deadman, so one lost packet doesn't stop the jog.
+Its `started` is the answer to the start, from the `jog` sink, or none
+after 1 s; `turn()` sends a new direction and waits up to 5 s, since the
+machine stops first; `stop()` sends `CJOG_STOP`. A refusal, or no answer,
+stops the resending. Only a start or a turn gets a reply, so each reply
+belongs to the oldest one waiting. A second `cjog()` takes over from the
+first.
 
 ## 9. Config transfer
 
@@ -281,12 +308,54 @@ anything else. Both are in [config.md](config.md#4-wire).
 
 ### Host
 
-`pushConfig()` sends the header, waits for `CFG_RDY` (1 s), sends the blob,
-and waits for `CFG_ACK` (5 s, for the flash write). `pullConfig()` sends
-`CFG_GET` and checks the blob's CRC32. Both take one lock, so one transfer
-runs at a time, and throw `ConfigTransferError` on a NACK or no reply.
+`pushConfig(config)` encodes the config, sends the header, waits for
+`CFG_RDY` (1 s), sends the blob, and waits for `CFG_ACK` (5 s, for the
+flash write). `pullConfig()` sends `CFG_GET`, checks the blob's CRC32 and
+decodes it, or returns null with none stored. Both take one lock, so one
+transfer runs at a time, and throw `ConfigTransferError` on a NACK, no
+reply, a blob too large to send, or one that fails its CRC or won't decode.
 
-## 10. Transports
+## 10. Node flash
+
+What a node update does from end to end is in
+[node-update.md](node-update.md); this section is how its records cross.
+
+### Controller
+
+The records are taken only while the node-flash context is open; outside
+it each answers `NACK_BAD_STATE`. They are checked outside the job's
+barriers, and an `ABORT` in the context closes it, as `nodeflash_end` does.
+
+* **A page** (`NODEFLASH_PAGE`) carries a seq like a job record's, but the
+  seq expected is `expectedSeq` plus the pages already queued, since a page
+  is confirmed only once written. Another seq is a resend, answered with an
+  ACK at once and dropped. The controller queues two pages, one on the bus
+  and one waiting; a third answers `NACK_FULL`.
+* **The ACK** comes from `dataPlaneTick()` once the node has written the
+  page, held back and cumulative as a job record's. A node that refuses or
+  doesn't answer gets `NACK_NODE` instead, and the page waiting behind it
+  is dropped.
+* **A read** (`NODEFLASH_READ`) has no seq. `dataPlaneTick()` sends a
+  `NODEFLASH_DATA` per page as each arrives from the node, then
+  `NODEFLASH_READ_END`; a node failure sends `NACK_NODE` in place of the
+  rest. A read while pages are moving answers `NACK_BUSY`.
+
+### Host
+
+The host library doesn't send node flash; `scripts/nodeflash.py` does, as a
+second program on the port while the library is closed.
+
+* **A seq reset.** `SEQRESET` before the first page, never while pages
+  wait: it would renumber pages already queued.
+* **The window.** At most two pages unconfirmed, the controller's queue; a
+  deeper one would gain nothing, as the node's flash sets the pace.
+* **An ACK** moves the window forward by its seq less the pages confirmed,
+  counted mod 256.
+* **A NACK** stops the update: the script doesn't resend, and closes the
+  context. A sender that resends after `NACK_NODE` starts from the oldest
+  unconfirmed page; a page always rewrites whole.
+
+## 11. Transports
 
 Host only. A transport implements `Transport` (`transport/index.ts`): `write()`,
 `read()` as an async stream of chunks, and `close()`.
@@ -301,6 +370,10 @@ Each transport is its own subpath, so a Node program never
 loads browser code and a browser never loads `serialport`. The full
 interface is on [transport](../reference/host-api/transport.md).
 
+* `NodeSerialTransport.open()` loads `serialport` only when called, names
+  it if it isn't installed, and resolves once the port is open.
+* `WebSerialTransport.fromPort()` refuses a port that isn't open.
+
 **The Sim** (`transport/sim.ts`) is a fake controller for tests and the demo.
 It answers its replies straight into the demux, which the `Link` hands it
 through `attach()`. It models:
@@ -314,7 +387,7 @@ through `attach()`. It models:
 It doesn't model planning, timing, config transfers, or a bad CRC, which it
 drops without a NACK.
 
-## 11. Lifecycle
+## 12. Lifecycle
 
 ### Controller
 
@@ -325,11 +398,13 @@ reset, so a host sends nothing after `CFG_ACK` until `ready`.
 
 ### Host
 
-`new Link(transport)` starts the read loop at once. When the port closes or
-the cable is pulled, the read loop ends and `closed` is set; a caller
-waiting on a sink gets its timeout. `close()` closes the transport.
+`new Link(transport)` starts the read loop and the status poll at once.
+When the port closes or the cable is pulled, the read loop ends, `closed`
+is set and the poll and any jog's resending stop; a caller waiting on a
+sink gets its timeout, and `freshStatus()` rejects. `close()` closes the
+transport.
 
-## 12. I/O
+## 13. I/O
 
 ### Host to Core 0
 
@@ -344,17 +419,20 @@ waiting on a sink gets its timeout. `close()` closes the transport.
 | `CJOG_STOP` | jog | none |
 | `CFG_SET` header, then payload | config | `CFG_RDY`, then `CFG_ACK`; or `CFG_NACK` |
 | `CFG_GET` | config | `CFG_DATA` |
+| `NODEFLASH_PAGE` | node flash | `ACK` once written (cumulative, may be held back) or `NACK` |
+| `NODEFLASH_READ` | node flash | a `NODEFLASH_DATA` per page, then `NODEFLASH_READ_END`; or `NACK` |
 
 ### Core 0 to host
 
 Only replies, and the banner and `ready` at boot. The controller sends
 nothing unasked.
 
-## 13. Who writes what
+## 14. Who writes what
 
 | Value | Written by | Read by |
 | --- | --- | --- |
-| `expectedSeq` | the data plane: each record taken, `SEQRESET`, a soft reset | the seq guard, each ACK |
+| `expectedSeq` | the data plane: each record taken, each page written, `SEQRESET`, a soft reset | the seq guards, each ACK |
+| the host heard, `hostLost` | `processSerial()` on each byte, `hostWatchTick()` | the job's pause ([controller.md](controller.md)) |
 | `pendingAcks` | the data plane | `dataPlaneTick()`, `sendNack()` |
 | the record and config receivers | `dataPlaneConsume()`, `dataPlaneTick()` | the data plane |
 | the text line | `processSerial()` | `handleCommand()` |
@@ -363,26 +441,36 @@ nothing unasked.
 | the text, config and writer locks | `Link`, `Writer` | their callers |
 | `textDesyncs`, `unknownBytes`, `overruns` | `Link`, the demux | diagnostics |
 
-## 14. Code
+## 15. Code
 
 ### Controller
 
 | File | Holds |
 | --- | --- |
 | `src/rp2350/core0/core0.cpp` | `processSerial()`, the text line, the soft reset |
-| `src/rp2350/core0/data_plane.cpp` | the receivers, the seq guard, ACKs and NACKs, `dataPlaneTick()` |
+| `src/rp2350/core0/data_plane.cpp` | the receivers, the seq guards, ACKs and NACKs, the node-flash records' replies, `dataPlaneTick()` |
 | `src/rp2350/core0/usb_protocol.h` | the magic bytes, sizes, reasons and timeouts |
+| `src/rp2350/core0/host_watch.*` | the host watch, `HOST_TIMEOUT_MS` |
 
 ### Host
 
 | File | Holds |
 | --- | --- |
-| `web/src/link/link.ts` | `Link`: the read loop and a method set per plane |
+| `web/src/link/link.ts` | `Link`: the read loop, the status poll, a method set per plane; `CJog` |
 | `web/src/link/demux.ts` | the demux and the frame classes |
 | `web/src/link/sink.ts` | `Sink`, `LatestSink` |
 | `web/src/link/writer.ts` | `Writer` |
+| `web/src/link/abort.ts` | what the writer needs of a transport, and its abort flag |
+| `web/src/link/clock.ts` | timers that keep time in a background tab |
 | `web/src/link/session.ts` | the job session and its window |
-| `web/src/transport/index.ts` | `Transport` |
 | `web/src/link/commands.ts` | `Commands`: one method per text command, `CommandError` |
+| `web/src/transport/index.ts` | `Transport` |
+| `web/src/transport/attach.ts` | the Sim's hook into the demux |
 | `web/src/transport/` | WebSerial, Node, the Sim |
 | `web/src/packets/` | the packers and parsers, as in [packets.md](../reference/packets.md) |
+
+### Node flash
+
+| File | Holds |
+| --- | --- |
+| `scripts/nodeflash.py` | the node-flash sender |
