@@ -63,6 +63,7 @@ static uint8_t cjogStart(const int8_t d[4], uint8_t speed) {
     float run = INFINITY, feed = INFINITY, step = 0;
     for (uint8_t k = 0; k < 4; k++) {
         if (d[k] == 0) continue;
+        if (axisNode(k) == SLOT_NONE) return MSEG_NACK_AXIS_UNAVAILABLE;   // not in the selection
         const CfgAxis* a = framesAxis(k);
         if (!a) return MSEG_NACK_NO_CONFIG;
         const bool homed = axes_homed & (1u << k);

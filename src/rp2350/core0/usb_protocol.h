@@ -260,7 +260,7 @@
 // meanwhile. The host resends from the header; in TOOL_WAIT only a header with
 // its tool mounted and zeroed is taken.
 #define MSEG_NACK_TOOL_CHANGE  0x0F
-// A header whose head does not exist, has no A for its tool, or won't map; whose
+// A header whose head does not exist or has no A for its tool; whose
 // tool's power node is missing, down or excluded; or a JOB_HDR whose laser node
 // is down or excluded.
 #define MSEG_NACK_TOOL_UNAVAILABLE 0x10
@@ -286,3 +286,7 @@
 // A NODEFLASH page or read the node refused or didn't answer. The text gives
 // the address and the bus result: `0x01200 nak bad_arg`.
 #define MSEG_NACK_NODE         0x17
+// An axis the record or jog needs can't be put under control now: a LAYER_HDR
+// whose head won't select (`head 1 not selected: node 5 timeout`), or a jog on
+// an axis with no mapped node.
+#define MSEG_NACK_AXIS_UNAVAILABLE 0x18

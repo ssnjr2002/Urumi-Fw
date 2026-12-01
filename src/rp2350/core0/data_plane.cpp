@@ -448,8 +448,8 @@ static bool takeLayer(const LayerHdr& l, uint16_t layerNo, uint32_t record) {
         }
         const char* why = nullptr;
         axesSelectHead(l.head, &why);
-        if (why) { sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u %s", l.head, why); return false; }
-        if (framesSelected() != l.head) { sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u no select", l.head); return false; }
+        if (!why && framesSelected() != l.head) why = "unmapped";
+        if (why) { sendNack(MSEG_NACK_AXIS_UNAVAILABLE, "head %u not selected: %s", l.head, why); return false; }
     }
     if (r == PQ_OK) r = plannerOpenLayer(mo, layerNo, record);
     if (r != PQ_OK) { plannerNack(r, true); return false; }

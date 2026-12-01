@@ -30,6 +30,7 @@ export const Nack = {
     ORDER: 0x14,
     BAD_FIELD: 0x15,
     NO_RESUME: 0x16,
+    AXIS_UNAVAILABLE: 0x18,
 } as const;
 export type Nack = (typeof Nack)[keyof typeof Nack];
 
