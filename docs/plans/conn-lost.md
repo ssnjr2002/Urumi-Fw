@@ -1,6 +1,6 @@
 # Connection lost: holding the job, and reattaching by job id
 
-**Open.** Branches 1 and 2 are merged; branch 3 is planned.
+**Open.** Branches 1 and 2 are merged; branches 3 and 4 are planned.
 
 Replaces the host watch's dry-queue pause ([host-watch.md](host-watch.md)).
 When the host goes away mid-job, the job holds at once in a new reason,
@@ -161,41 +161,108 @@ session's loss shows at once, whatever the stage.
   lost host); `docs/reference/packets.md` (status flags, check order, reason
   10 goes); `docs/reference/commands.md` (`host`, reason 10 goes, `cancel`).
 
-## Branch 3: `feature/conn-lost-web`
+## Branch 3: `fix/conn-lost-resume-point`
 
-* **Type:** feature. **Depends on:** branch 2, for the flag and the reattach
-  rule.
+Found in branch 4's Read phase: a host taking over a job in `TOOL_CHANGE`
+or `TOOL_WAIT` can't continue it. For a new layer the controller holds the
+`LAYER_HDR` and waits for its `TOOL_HDR` again (`data_plane.cpp:457`), but
+nothing reports which layer is held: there is no resume point, and
+`plannerExecPoint()` (`planner/queue.cpp:320`) reports the last layer
+queued. Only the session that was refused knows, from its window. And in
+`PREFLIGHT` nothing reports which `TOOL_HDR`s arrived.
+
+* **Type:** fix. **Depends on:** branch 2.
+* **Purpose:** the controller says where every held job continues, so a
+  host resumes from the controller's word and never from its own history.
+* **Decisions:**
+  * **A tool stage has a resume point, as `PAUSED` does.** When a new
+    layer's `TOOL_HDR` starts a tool change, the held `LAYER_HDR` is
+    dropped; the resume point becomes that layer and its first record, and
+    the layer's tool and head become the ones a resume runs on. A tool
+    change entered from `PAUSED` keeps the resume point it has.
+  * **One way out of every hold:** in `PAUSED`, `TOOL_CHANGE` and
+    `TOOL_WAIT`, the status's layer and record, and
+    `get resume_layer resume_record`, report the resume point; the host
+    leaves by a `LAYER_HDR` naming it, alone, then the records. In
+    `TOOL_WAIT` that header leaves only with the tool mounted and zeroed;
+    otherwise `NACK_TOOL_CHANGE`, as now. No wire change: today's resume
+    header from `PAUSED` already works this way.
+  * **A loss in `PREFLIGHT` ends the job,** as a preflight refusal does:
+    nothing has moved, and the host opens it again from the start.
+* **Files:** `src/rp2350/core0/data_plane.cpp` (`acceptToolHdr`,
+  `acceptLayer`, the held layer), `src/rp2350/core0/planner/queue.cpp`
+  (`plannerExecPoint`, the resume point), `src/rp2350/core0/ops/` (the tool
+  change's entry, if the resume point is set there),
+  `src/rp2350/core0/host_watch.cpp` (`PREFLIGHT`).
+* **Docs:** `docs/system/jobs.md` §3, §5, §6; `docs/reference/packets.md`;
+  `docs/reference/commands.md` (`resume_layer`, `resume_record`).
+
+## Branch 4: `feature/conn-lost-web`
+
+* **Type:** feature. **Depends on:** branch 3, for the resume point in tool
+  stages; branch 2, for the flag and the reattach rule.
 * **Purpose:** the host side: the flag and NACKs on the wire, the session
-  reattaching by `JOB_HDR`, the simulator and the demo.
+  reattaching by `JOB_HDR`, every hold left from the controller's resume
+  point, the simulator and the demo.
 * **Files:**
-  * `web/src/packets/status.ts`: the `HOST_LOST` flag.
+  * `web/src/packets/constants.ts`, `status.ts`: the `HOST_LOST` flag.
   * `web/src/packets/nack.ts`: `CONN_LOST`, `JOB_MISMATCH`.
   * `web/src/link/session.ts`: a session reattaches whenever the status
     shows the flag (at takeover, or meeting `NACK_CONN_LOST` while running):
     `SEQRESET`, then the job's `JOB_HDR`, and never a `JOB_HDR` otherwise.
-    `_takeOver()` no longer compares `get jobid` or checks the layer; a job
-    showing `PAUSED` is resumed as usual. `NACK_JOB_MISMATCH` ends the
-    session as a controller NACK (`by: "controller"`), and the host reason
-    `"job-mismatch"` goes from `Fatal`.
-  * `web/src/transport/sim.ts`: models the flag, the reattach and the two
-    NACKs, with a way for tests to drop the host.
+    `_takeOver()` no longer compares `get jobid` or checks the layer.
+    `NACK_JOB_MISMATCH` ends the session as a controller NACK
+    (`by: "controller"`), and the host reason `"job-mismatch"` goes from
+    `Fatal`. The `tool` hold leaves as `paused` does, from the status's
+    resume point, not by resending its window.
+  * `web/src/transport/sim.ts`: models the flag, the reattach, the two
+    NACKs and the resume point in tool stages, with a way for tests to drop
+    the host.
   * `web/test/`: takeover with the same id, another id, records refused
     while the flag is set, a reattach mid-move, a thawed session
-    reattaching.
+    reattaching, a takeover in `TOOL_WAIT`.
   * `web/demo/index.js`: shows the flag; the buttons for a job with the flag
     set and no session. Also: `setConnected(false)` calls `offStatus?.()`
     and clears it, so "Show every sample outside a job" keeps updating after
     a reconnect.
-* **Docs:** `docs/system/jobs.md` §7; `docs/reference/host-api/session.md`.
+* **Docs:** `docs/system/jobs.md` §7; `docs/reference/host-api/session.md`;
+  `docs/reference/host-api/packets.md` (the flag, the two NACKs).
+
+### Vocabulary
+
+* `STATUS_FLAG_HOST_LOST` (0x04), `packets/constants.ts`: the status
+  flag, as the firmware's.
+* `MachineStatus.hostLost`: the job's session is closed. From the
+  `STATUS_RSP` flag, or `get host` inverted.
+* `Nack.CONN_LOST` (0x19), `Nack.JOB_MISMATCH` (0x1A).
+* **Reattach:** `SEQRESET`, then the job's `JOB_HDR`; sent only while the
+  flag is set. One path, `_reattach()`, serves the takeover in `run()` and
+  a `NACK_CONN_LOST` met while sending.
+* `Fatal` `{ by: "host", why: "job-held" }`: `run()` found a job open with
+  the flag clear; another session holds it, and nothing is sent.
+* `"job-mismatch"` leaves `Fatal`: a wrong id is the controller's
+  `{ by: "controller", nack: Nack.JOB_MISMATCH }`.
+* `_dropHost(why: "dtr" | "silence")`, `sim.ts`: a test hook that closes
+  the sim's session as the host watch does.
+
+### Decisions (Read phase)
+
+* **After a reattach the session follows the stage:** `PAUSED`, or a move
+  or brake landing there, holds `paused`; `PLACE` holds `place`;
+  `TOOL_CHANGE` and `TOOL_WAIT` hold `tool`; `BUFFERING` before the first
+  layer sends the layers from the start.
+* **Every hold is left from the controller's resume point** (branch 3), so a
+  session that took over continues exactly as the one that was refused.
 
 ## Status
 
 * Branch 1: merged. Unblocks branch 2. Its reason 10 and latch are replaced
   by branch 2's flag.
 * Branch 2: merged. Unblocks branch 3.
-* Branch 3: planned. Its worktree, `../urumi-conn-lost-web`, was made early
-  from `37b28c6` and is unchanged; rebase it onto `main` once branch 2
-  merges.
+* Branch 3: planned. Unblocks branch 4.
+* Branch 4: Read phase done, paused for branch 3. Its worktree,
+  `../urumi-conn-lost-web`, holds uncommitted packet edits; it rebases onto
+  `main` once branch 3 merges.
 
 ## Outcome: branch 1
 
