@@ -33,6 +33,7 @@
 #include "ops/frames.h"
 #include "ops/position.h"          // originValid
 #include "ops/layer.h"
+#include "ops/mesh.h"
 #include "ops/tools.h"
 #include "ops/cjog.h"
 #include "ops/nodeflash.h"
@@ -229,6 +230,11 @@ static float       preBox[4];                  // xmin, xmax, ymin, ymax over th
 static uint8_t     curTool, curHead;           // the last opened layer's
 
 static bool      heldLayer;                    // a new LAYER_HDR waiting on its TOOL_HDR
+// A layer's tool-header box, job XY, kept by layer number: the layer last
+// opened, and the one a tool change holds for. A layer resumed by its header
+// alone is checked against its own box.
+struct LayerBox { bool known; uint16_t no; float b[4]; };
+static LayerBox openBox, changeBox;
 static LayerHdr  heldHdr;
 static uint16_t  heldNo;
 static uint32_t  heldRecord;
@@ -254,7 +260,7 @@ static void plannerNack(PlannerQueueResult r, bool contour) {
         case PQ_BAD_CURVE:  if (contour) sendNack(MSEG_NACK_ORDER, "layer inside a contour");
                             else         sendNack(MSEG_NACK_BAD_CURVE, "fails its checks");
                             return;
-        case PQ_SOFT_LIMIT: sendNack(MSEG_NACK_OUT_OF_RANGE, "mesh takes z out"); return;
+        case PQ_SOFT_LIMIT: sendNack(MSEG_NACK_OUT_OF_RANGE, "%s", plannerSoftLimitWhy()); return;
         case PQ_NO_JOB:     sendNack(MSEG_NACK_ORDER, "no layer open"); return;
         case PQ_NO_RESUME:  sendNack(MSEG_NACK_NO_RESUME); return;
         case PQ_NO_CONFIG:  sendNack(MSEG_NACK_NO_CONFIG, "unconfigured"); return;
@@ -322,6 +328,7 @@ static void acceptJobHdr() {
     preBox[0] = preBox[2] = INFINITY;
     preBox[1] = preBox[3] = -INFINITY;
     heldLayer = false;
+    openBox.known = changeBox.known = false;
     expectedSeq++;
     markAck();
 }
@@ -434,11 +441,67 @@ static void preflightTool(uint8_t id, uint8_t head, const float* box) {
     markAck();
 }
 
+static void keepBox(LayerBox* k, uint16_t no, const float* box) {
+    k->known = box != nullptr;
+    k->no = no;
+    if (box) memcpy(k->b, box, sizeof k->b);
+}
+
+static const float* boxOf(uint16_t no) {
+    if (changeBox.known && changeBox.no == no) return changeBox.b;
+    if (openBox.known && openBox.no == no) return openBox.b;
+    return nullptr;
+}
+
+// Why `tool` on `head` isn't ready, as NACK text.
+static void notReady(uint8_t head, uint8_t tool, char* why, size_t n) {
+    if (toolsMounted(head) != tool)    snprintf(why, n, "tool %u not on head %u, mount it", tool, head);
+    else if (!framesWorkZSet(head))    snprintf(why, n, "head %u z not zeroed, wzero z", head);
+    else                               snprintf(why, n, "tool change not done");
+}
+
+// The layer's travel and cut heights inside Z's soft range at the selected
+// head's work Z, the mesh's lowest and highest offset over the box included.
+// Without a box (a resume whose layer's box isn't kept) only the records check.
+static bool layerZFits(const LayerMotion& mo, const float* box, char* why, size_t n) {
+    const CfgAxis* a = framesAxis(SLOT_Z);
+    if (!box || !a || !a->softLimits || !(axes_homed & (1u << SLOT_Z))) return true;
+    const float wx = framesWork(SLOT_X), wy = framesWork(SLOT_Y);
+    float mlo, mhi;
+    meshOffsetRange(wx + box[0], wx + box[1], wy + box[2], wy + box[3], &mlo, &mhi);
+    float up, down;
+    plannerLayerHeights(mo, &up, &down);
+    const struct { const char* name; float z; } h[2] = { {"travel", up}, {"cut", down} };
+    float lo, hi;
+    // Z's max stays put, so the highest offset is the worst for it; the lowest
+    // is for the min.
+    if (framesTipRange(SLOT_Z, &lo, &hi, mhi))
+        for (const auto& e : h)
+            if (e.z + mhi > hi) { snprintf(why, n, "z %s %.2f mm over max, zero lower", e.name, e.z + mhi - hi); return false; }
+    if (framesTipRange(SLOT_Z, &lo, &hi, mlo))
+        for (const auto& e : h)
+            if (e.z + mlo < lo) { snprintf(why, n, "z %s %.2f mm under min, zero higher", e.name, lo - e.z - mlo); return false; }
+    return true;
+}
+
+// Hold the job for a tool change at this layer, the refusal saying why.
+static void holdForTool(const LayerHdr& l, uint16_t layerNo, uint32_t record, const float* box,
+                        const char* why) {
+    if (toolChangeBegin(l.head, l.tool, layerNo, record)) {
+        heldLayer = false;   // the job resumes at it, after the change
+        keepBox(&changeBox, layerNo, box);
+        sendNack(MSEG_NACK_TOOL_CHANGE, "%s", why);
+    } else {
+        sendNack(MSEG_NACK_BAD_STATE, "no tool change");
+    }
+}
+
 // Start or resume the layer on `l`'s tool and head. A head switch maps axes over
 // the bus, so it happens here only while the bus is free (a paused job resuming);
-// otherwise, or with the tool not mounted on the head, the job holds for a tool
-// change and the header is NACKed, not consumed. False if refused.
-static bool takeLayer(const LayerHdr& l, uint16_t layerNo, uint32_t record) {
+// otherwise, with the tool not mounted on the head, or with the layer's heights
+// outside Z's range, the job holds for a tool change and the header is NACKed,
+// not consumed. `box` is the layer's, or null if unknown. False if refused.
+static bool takeLayer(const LayerHdr& l, uint16_t layerNo, uint32_t record, const float* box) {
     const MachineCfg& c = machineCfg();
     uint8_t mounted[CFG_MAX_HEADS];
     for (uint8_t h = 0; h < CFG_MAX_HEADS; h++) mounted[h] = toolsMounted(h);
@@ -455,8 +518,10 @@ static bool takeLayer(const LayerHdr& l, uint16_t layerNo, uint32_t record) {
     }
     // In TOOL_WAIT only this header leaves: its tool mounted and zeroed, the
     // job goes back and the header is taken as any other.
+    char why[NACK_TEXT_MAX + 1];
     if (toolChangeWaiting() && !toolChangeLeave(l.head, l.tool)) {
-        sendNack(MSEG_NACK_TOOL_CHANGE);
+        notReady(l.head, l.tool, why, sizeof why);
+        sendNack(MSEG_NACK_TOOL_CHANGE, "%s", why);
         return false;
     }
     // Lifts and plunges are heights over the head's work Z: a head not zeroed
@@ -467,23 +532,26 @@ static bool takeLayer(const LayerHdr& l, uint16_t layerNo, uint32_t record) {
     PlannerQueueResult r = plannerLayerCheck(mo.cutFeed, layerNo, record);
     if (r == PQ_OK && (!ready || l.head != framesSelected())) {
         if (!ready || !machineBusFree()) {
-            if (toolChangeBegin(l.head, l.tool, layerNo, record)) {
-                heldLayer = false;   // the job resumes at it, after the change
-                sendNack(MSEG_NACK_TOOL_CHANGE);
-            } else {
-                sendNack(MSEG_NACK_BAD_STATE, "no tool change");
-            }
+            if (!ready) notReady(l.head, l.tool, why, sizeof why);
+            else        snprintf(why, sizeof why, "head %u waits for the bus to rest", l.head);
+            holdForTool(l, layerNo, record, box, why);
             return false;
         }
-        const char* why = nullptr;
-        axesSelectHead(l.head, &why);
-        if (!why && framesSelected() != l.head) why = "unmapped";
-        if (why) { sendNack(MSEG_NACK_AXIS_UNAVAILABLE, "head %u not selected: %s", l.head, why); return false; }
+        const char* sel = nullptr;
+        axesSelectHead(l.head, &sel);
+        if (!sel && framesSelected() != l.head) sel = "unmapped";
+        if (sel) { sendNack(MSEG_NACK_AXIS_UNAVAILABLE, "head %u not selected: %s", l.head, sel); return false; }
+    }
+    // The heights need the layer's head selected: its work Z and Z range.
+    if (r == PQ_OK && !layerZFits(mo, box, why, sizeof why)) {
+        holdForTool(l, layerNo, record, box, why);
+        return false;
     }
     if (r == PQ_OK) r = plannerOpenLayer(mo, layerNo, record);
     if (r != PQ_OK) { plannerNack(r, true); return false; }
     curTool = l.tool;
     curHead = l.head;
+    keepBox(&openBox, layerNo, box);
     return true;
 }
 
@@ -512,7 +580,7 @@ static void layerTool(uint8_t id, uint8_t head, const float* box) {
     LayerHdr l = heldHdr;
     l.tool = id;
     l.head = head;
-    if (!takeLayer(l, heldNo, heldRecord)) return;
+    if (!takeLayer(l, heldNo, heldRecord, box)) return;
     heldLayer = false;
     expectedSeq++;
     markAck();
@@ -606,10 +674,10 @@ static void acceptLayer() {
     if (jobReason == JOB_PAUSED) {
         l.tool = curTool;
         l.head = curHead;
-        if (!takeLayer(l, layerNo, record)) return;
+        if (!takeLayer(l, layerNo, record, boxOf(layerNo))) return;
     } else if (toolChangeWaiting()) {
         toolChangeWant(&l.head, &l.tool);
-        if (!takeLayer(l, layerNo, record)) return;
+        if (!takeLayer(l, layerNo, record, boxOf(layerNo))) return;
     } else {
         if (heldLayer) { sendNack(MSEG_NACK_ORDER, "layer header with one held"); return; }
         if (plannerInContour()) { sendNack(MSEG_NACK_ORDER, "layer inside a contour"); return; }

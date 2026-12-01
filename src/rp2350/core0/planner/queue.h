@@ -57,6 +57,13 @@ float plannerMachineFeed();
 // PQ_BAD_CURVE inside a contour, else admit's verdict.
 PlannerQueueResult plannerLayerCheck(float cut, uint16_t layer, uint32_t record);
 
+// What the last record refused with PQ_SOFT_LIMIT failed, as NACK text: the
+// move and how far out.
+const char* plannerSoftLimitWhy();
+
+// `mo`'s travel and cut heights, flat machine Z at the selected head's work Z.
+void plannerLayerHeights(const LayerMotion& mo, float* up, float* down);
+
 // Start the layer (checked as plannerLayerCheck on mo.cutFeed), and resume a
 // paused job, its first record cut from kResumeMargin before where it stopped.
 // Records count from `record`, and run at `mo`'s feeds and heights.

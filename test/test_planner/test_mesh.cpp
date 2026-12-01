@@ -59,6 +59,26 @@ TEST_CASE("mesh: heights") {
     }
 }
 
+TEST_CASE("mesh: range over a box") {
+    struct Case { const char* name; float x0, x1, y0, y1, lo, hi; };
+    const Case cases[] = {
+        {"the whole grid", 0, 20, 0, 10, 0.0f, 0.5f},
+        {"inside one cell", 2, 8, 2, 8, 0.06f, 0.24f},
+        {"a grid point inside, not a corner", 5, 15, 0, 0, 0.05f, 0.2f},
+        {"a grid point inside a box", 5, 15, 2, 2, 0.09f, 0.24f},
+        {"past the grid", -50, -40, -5, -5, 0.0f, 0.0f},
+        {"a point", 15, 15, 0, 0, 0.2f, 0.2f},
+    };
+    const Mesh m = grid();
+    for (const Case& c : cases) {
+        CAPTURE(c.name);
+        float lo, hi;
+        meshRange(m, c.x0, c.x1, c.y0, c.y1, &lo, &hi);
+        CHECK(lo == doctest::Approx(c.lo).epsilon(1e-5));
+        CHECK(hi == doctest::Approx(c.hi).epsilon(1e-5));
+    }
+}
+
 TEST_CASE("mesh: walks") {
     // A plane rising 1 µm per mm in x: slope 0.001, no slope change.
     static const int16_t plane[4] = {0, 100, 0, 100};

@@ -45,6 +45,31 @@ PLANNER_RAM float meshAt(const Mesh& m, float x, float y) {
 
 namespace {
 
+// The next stop after `u` along one axis, up to `end`: a grid line or `end`.
+float nextStop(float u, float end, float first, float d, int n) {
+    const float k = fmaxf(0.0f, floorf((u - first) / d) + 1);
+    if (k > n - 1) return end;
+    const float next = fminf(first + k * d, end);
+    return next > u ? next : end;   // rounding never stalls the walk
+}
+
+}  // namespace
+
+void meshRange(const Mesh& m, float x0, float x1, float y0, float y1, float* lo, float* hi) {
+    *lo = *hi = meshAt(m, x0, y0);
+    for (float x = x0;; x = nextStop(x, x1, m.x0, m.dx, m.nx)) {
+        for (float y = y0;; y = nextStop(y, y1, m.y0, m.dy, m.ny)) {
+            const float z = meshAt(m, x, y);
+            *lo = fminf(*lo, z);
+            *hi = fmaxf(*hi, z);
+            if (!(y < y1)) break;
+        }
+        if (!(x < x1)) break;
+    }
+}
+
+namespace {
+
 template <typename At>
 MeshWalk walk(const Mesh& m, float length, Vec2 tip, float ref, At at) {
     MeshWalk w;

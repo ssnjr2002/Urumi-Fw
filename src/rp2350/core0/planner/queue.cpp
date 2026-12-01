@@ -4,6 +4,9 @@
 // block's horizon, is replanned and retried with Core 1's clock read again.
 
 #include <Arduino.h>
+#include <stdio.h>
+#include <string.h>
+#include "../usb_protocol.h"
 #include "queue.h"
 #include "../config/machine_cfg.h"
 #include "../ops/frames.h"
@@ -117,6 +120,19 @@ static bool resetIfIdle(uint8_t reason) {
 
 static planner::Vec2 tipOffset() { return {plannerMesh.tipX, plannerMesh.tipY}; }
 
+// What the last PQ_SOFT_LIMIT refused, as NACK text.
+static char softWhy[NACK_TEXT_MAX + 1];
+
+const char* plannerSoftLimitWhy() { return softWhy[0] ? softWhy : "soft range"; }
+
+// Flat Z `z` at offset `off` failed Z's soft range on `move`: how far out.
+static void zWhy(const char* move, float z, float off) {
+    float lo, hi;
+    if (!framesTipRange(SLOT_Z, &lo, &hi, off)) { snprintf(softWhy, sizeof softWhy, "z %s", move); return; }
+    if (z + off > hi) snprintf(softWhy, sizeof softWhy, "z %s %.2f mm over max", move, z + off - hi);
+    else              snprintf(softWhy, sizeof softWhy, "z %s %.2f mm under min", move, lo - z - off);
+}
+
 // The soft-range check of flat Z `z` at offset `off`, from the actual Z at the
 // ring's end.
 static bool zInRange(float z, float off) {
@@ -126,9 +142,10 @@ static bool zInRange(float z, float off) {
 }
 
 // A block at flat Z `z` whose offset walk is `w`.
-static PlannerQueueResult meshFit(const planner::MeshWalk& w, float z,
+static PlannerQueueResult meshFit(const char* move, const planner::MeshWalk& w, float z,
                                   const planner::AxisLimits& limits, planner::PathCap& cap) {
-    if (!zInRange(z, w.lo) || !zInRange(z, w.hi)) return PQ_SOFT_LIMIT;
+    if (!zInRange(z, w.hi)) { zWhy(move, z, w.hi); return PQ_SOFT_LIMIT; }
+    if (!zInRange(z, w.lo)) { zWhy(move, z, w.lo); return PQ_SOFT_LIMIT; }
     if (limits.max_feed[SLOT_Z] > 0 && limits.max_accel[SLOT_Z] > 0)
         cap = planner::meshCap(w, limits.max_feed[SLOT_Z], limits.max_accel[SLOT_Z]);
     return PQ_OK;
@@ -139,7 +156,7 @@ static PlannerQueueResult meshLine(planner::Vec2 to, float z, const planner::Axi
     if (!plannerMesh.mesh) return PQ_OK;
     const planner::MeshWalk w = planner::meshWalkLine(*plannerMesh.mesh, plannerRing.end().xy(),
                                                       to, tipOffset(), plannerMesh.ref);
-    return meshFit(w, z, limits, cap);
+    return meshFit("travel", w, z, limits, cap);
 }
 
 static PlannerQueueResult meshBezier(const planner::Bezier& b, float z,
@@ -147,7 +164,7 @@ static PlannerQueueResult meshBezier(const planner::Bezier& b, float z,
     if (!plannerMesh.mesh) return PQ_OK;
     const planner::MeshWalk w = planner::meshWalkBezier(*plannerMesh.mesh, b, tipOffset(),
                                                         plannerMesh.ref);
-    return meshFit(w, z, limits, cap);
+    return meshFit("mesh", w, z, limits, cap);
 }
 
 // The point toward `to` where the actual Z last stays in range: sampled at the
@@ -480,14 +497,26 @@ bool plannerJobSwap(uint8_t from, uint8_t to) {
 
 // Flat Z of a lift or travel (zClearance over the material top, work Z the
 // bed) and of the cut (the layer's depth under the top).
-static float clearZ() { return framesWork(SLOT_Z) + layerMo.top + machineCfg().zClearance; }
-static float cutZ()   { return framesWork(SLOT_Z) + layerMo.top - layerMo.depth; }
+void plannerLayerHeights(const LayerMotion& mo, float* up, float* down) {
+    *up   = framesWork(SLOT_Z) + mo.top + machineCfg().zClearance;
+    *down = framesWork(SLOT_Z) + mo.top - mo.depth;
+}
+
+static float clearZ() { float up, down; plannerLayerHeights(layerMo, &up, &down); return up; }
+static float cutZ()   { float up, down; plannerLayerHeights(layerMo, &up, &down); return down; }
 
 // A Z-only move at (x, y) from flat `from` to flat `to` inside Z's soft range.
 static bool zMoveFits(planner::Vec2 at, float from, float to) {
     const float off = meshLatchedOffset(at.x, at.y);
     float left;
     return !framesCheckMove(SLOT_Z, from + off, to + off, &left, off);
+}
+
+// zMoveFits for a record's `move`, saying why if not.
+static bool zMoveFits(const char* move, planner::Vec2 at, float from, float to) {
+    if (zMoveFits(at, from, to)) return true;
+    zWhy(move, to, meshLatchedOffset(at.x, at.y));
+    return false;
 }
 
 static void pushZ(float z, float feed, const planner::AxisLimits& limits) {
@@ -679,19 +708,28 @@ PlannerQueueResult plannerQueueRecord(planner::Bezier& b, bool start, bool brk, 
     }
     // Every block checked before any goes in.
     planner::PathCap travelCap, curveCap;
+    softWhy[0] = 0;
     if (out == PQ_OK && start) {
-        if (!zMoveFits(e.xy(), e.z, up)) out = PQ_SOFT_LIMIT;
+        if (!zMoveFits("lift", e.xy(), e.z, up)) out = PQ_SOFT_LIMIT;
         else out = meshLine(p0, up, limits, travelCap);
-        if (out == PQ_OK && !zMoveFits(p0, up, down)) out = PQ_SOFT_LIMIT;
+        if (out == PQ_OK && !zMoveFits("plunge", p0, up, down)) out = PQ_SOFT_LIMIT;
     }
-    if (out == PQ_OK && !aFits) out = PQ_SOFT_LIMIT;
+    if (out == PQ_OK && !aFits) {
+        snprintf(softWhy, sizeof softWhy, "a axis past cable limit %.1f", layerMo.aMaxDeg);
+        out = PQ_SOFT_LIMIT;
+    }
     // The travel's A turn swings a blade's axis about a tip that must fit.
-    if (out == PQ_OK && start && aTo != aAbs(e) && framesCheckXY(e.x, e.y)) out = PQ_SOFT_LIMIT;
+    if (out == PQ_OK && start && aTo != aAbs(e)) {
+        if (const char* xy = framesCheckXY(e.x, e.y)) {
+            snprintf(softWhy, sizeof softWhy, "a axis turn takes blade tip past %s", xy + strlen(xy) - 1);
+            out = PQ_SOFT_LIMIT;
+        }
+    }
     if (out == PQ_OK && (dutyStop || cornerLift || unwindLift) &&
-        (!zMoveFits(p0, e.z, up) || !zMoveFits(p0, up, e.z)))
+        (!zMoveFits("lift", p0, e.z, up) || !zMoveFits("plunge", p0, up, e.z)))
         out = PQ_SOFT_LIMIT;
     if (out == PQ_OK) out = meshBezier(b, curveZ, limits, curveCap);
-    if (out == PQ_OK && end && !zMoveFits(b.p[3], curveZ, up)) out = PQ_SOFT_LIMIT;
+    if (out == PQ_OK && end && !zMoveFits("lift", b.p[3], curveZ, up)) out = PQ_SOFT_LIMIT;
     if (out == PQ_OK) {
         jobPower.dutyLiftS = liftS;
         plannerRing.setTag(curLayer, nextRecord, breakDist);

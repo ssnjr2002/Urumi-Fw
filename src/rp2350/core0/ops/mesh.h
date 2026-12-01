@@ -37,6 +37,10 @@ void meshEnable(bool on);
 // The offset at a tip position now, mm; 0 while the mesh is inactive.
 float meshOffsetAt(float tipX, float tipY);
 
+// The lowest and highest offset over a box of tip positions, mm; 0 and 0
+// while the mesh is inactive.
+void meshOffsetRange(float x0, float x1, float y0, float y1, float* lo, float* hi);
+
 // Under plannerLock with the ring empty and Core 1 off it: copy the offset's
 // inputs for this ring into plannerMesh.
 void meshLatch(void);

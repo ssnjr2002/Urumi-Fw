@@ -92,6 +92,15 @@ float meshOffsetAt(float tipX, float tipY) {
     return planner::meshAt(grid, tipX, tipY) - reference();
 }
 
+void meshOffsetRange(float x0, float x1, float y0, float y1, float* lo, float* hi) {
+    *lo = *hi = 0;
+    if (!active()) return;
+    planner::meshRange(grid, x0, x1, y0, y1, lo, hi);
+    const float ref = reference();
+    *lo -= ref;
+    *hi -= ref;
+}
+
 void meshLatch(void) {
     float dx = 0, dy = 0;
     const bool on = active() && framesTipOffset(&dx, &dy);

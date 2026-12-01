@@ -37,6 +37,13 @@ struct Mesh {
 /** Height at (x, y), mm. */
 float meshAt(const Mesh& m, float x, float y);
 
+/**
+ * The lowest and highest height over the box [x0, x1] × [y0, y1], mm, exact:
+ * bilinear in each cell, the extremes lie where the box's edges and the grid
+ * lines cross.
+ */
+void meshRange(const Mesh& m, float x0, float x1, float y0, float y1, float* lo, float* hi);
+
 /** The offset along one block: meshAt(p(s) + tip) − ref. */
 struct MeshWalk {
     float lo = 0, hi = 0;    // mm, the offset's range
