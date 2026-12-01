@@ -1,6 +1,6 @@
 # Connection lost: a job reason, and reattaching by job id
 
-**Open.** Branch 1 is merged; branch 2 is planned.
+**Open.** Branch 1 is merged; branches 2 and 3 are planned.
 
 Replaces the host watch's dry-queue pause ([host-watch.md](host-watch.md)).
 When the host goes away mid-job, the job holds at once in a new reason,
@@ -109,31 +109,77 @@ back.
   reason and NACKs); `docs/reference/commands.md` (`get` keys, commands
   admitted).
 
-## Branch 2: `feature/conn-lost-web`
+## Branch 2: `fix/conn-lost-stages`
 
-* **Type:** feature. **Depends on:** branch 1, for the wire values.
+Found while reading for the host side: branch 1's latch in `PLACE` and
+`TOOL_WAIT` doesn't show in the status, so a host can't tell whether to
+reattach, and a `JOB_HDR` sent to a job with nothing held is refused as a
+new job (`NACK_BAD_STATE`). Silence also turned `PAUSED` into `CONN_LOST`,
+which a takeover would have to wait out. This branch makes every hold
+visible as `CONN_LOST`.
+
+* **Type:** fix. **Depends on:** branch 1.
+* **Decisions:**
+  * **A closed port** (DTR drop) holds every stage in `CONN_LOST` at once,
+    `PREFLIGHT`, `PLACE`, `TOOL_CHANGE`, `TOOL_WAIT`, `PAUSED` and
+    `BUFFERING` before the first layer header included. A move under way
+    (placement, the tool change's) finishes first; a cut brakes and lifts as
+    a pause does.
+  * **5 s of silence** holds only `BUFFERING` (once a layer has opened),
+    `RUNNING` and `DWELL`: the stages that cut and wait on the host's
+    records. `HOLDING` isn't among them: a pause under way lands `PAUSED`.
+    Every other stage ignores silence: the port is open, so the next speaker
+    is the same session.
+  * **A reattach returns the job to the stage it was held from;** a cut held
+    mid-way comes back `PAUSED`. Any other id: `NACK_JOB_MISMATCH`.
+  * **The invisible latch goes:** `CONN_LOST` is the only held state.
+    Records get `NACK_CONN_LOST`; text commands are reads, `cancel` and
+    `abort` only, so `place ok`, `mount` and `wzero` wait for a host.
+* **Files:**
+  * `src/rp2350/core0/host_watch.cpp`, `.h`: the two rules above; `dtrHeld`
+    no longer refuses with the reason kept.
+  * `src/rp2350/core0/planner/queue.cpp`, `.h`: keep the stage a hold came
+    from, and land it again on reattach.
+  * `src/rp2350/core0/data_plane.cpp`: `reattach()` restores that stage.
+  * Where `PLACE`, `TOOL_CHANGE` and `PREFLIGHT` moves end
+    (`controller/seq/place.cpp`, `controller/seq/toolchange.cpp`): land
+    `CONN_LOST` once at rest. Where exactly is a Read finding.
+* **Docs:** `docs/system/jobs.md` §6 and §11; `docs/reference/packets.md`
+  (the check order); `docs/reference/commands.md` (`host`).
+
+## Branch 3: `feature/conn-lost-web`
+
+* **Type:** feature. **Depends on:** branch 2, for the reattach rule.
 * **Purpose:** the host side: the reason and NACKs on the wire, the session
   reattaching by `JOB_HDR`, the simulator and the demo.
 * **Files:**
   * `web/src/packets/status.ts`: `JobReason.CONN_LOST`.
   * `web/src/packets/nack.ts`: `CONN_LOST`, `JOB_MISMATCH`.
-  * `web/src/link/session.ts`: `_takeOver()` sends `SEQRESET` and the job's
-    `JOB_HDR` instead of comparing `get jobid`. `NACK_JOB_MISMATCH` ends the
-    session as a controller NACK (`by: "controller"`), and the host reason
-    `"job-mismatch"` goes from `Fatal`. A running session that meets
-    `CONN_LOST` reattaches the same way, then holds `paused`.
+  * `web/src/link/session.ts`: a session reattaches whenever the status
+    shows `CONN_LOST` (at takeover, or meeting `NACK_CONN_LOST` while
+    running): `SEQRESET`, then the job's `JOB_HDR`, and never a `JOB_HDR`
+    otherwise. `_takeOver()` no longer compares `get jobid` or checks the
+    layer; a job showing `PAUSED` is resumed as usual.
+    `NACK_JOB_MISMATCH` ends the session as a controller NACK
+    (`by: "controller"`), and the host reason `"job-mismatch"` goes from
+    `Fatal`.
   * `web/src/transport/sim.ts`: models `CONN_LOST`, the reattach and the two
     NACKs, with a way for tests to drop the host.
   * `web/test/`: takeover with the same id, another id, records refused in
     `CONN_LOST`, a thawed session reattaching.
   * `web/demo/index.js`: the reason's name; the buttons for a job held
-    `CONN_LOST` with no session.
+    `CONN_LOST` with no session. Also: `setConnected(false)` calls
+    `offStatus?.()` and clears it, so "Show every sample outside a job"
+    keeps updating after a reconnect.
 * **Docs:** `docs/system/jobs.md` §7; `docs/reference/host-api/session.md`.
 
 ## Status
 
 * Branch 1: merged. Unblocks branch 2.
 * Branch 2: planned.
+* Branch 3: planned. Its worktree, `../urumi-conn-lost-web`, was made early
+  from `37b28c6` and is unchanged; rebase it onto `main` once branch 2
+  merges.
 
 ## Outcome: branch 1
 
