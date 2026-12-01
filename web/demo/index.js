@@ -101,7 +101,12 @@ function setConnected(on) {
     cfgPushBtn.disabled = !on || !pushBlob;
     setJobButtons();
     if (on) cmdIn.focus();
-    else statusPollBox.checked = jogKeysBox.checked = false;
+    else {
+        statusPollBox.checked = jogKeysBox.checked = false;
+        // The old link's listener is dead: drop it, so poll() starts afresh on the next link.
+        offStatus?.();
+        offStatus = null;
+    }
 }
 
 // requestPort() must run inside a click handler.
@@ -216,6 +221,7 @@ function statusRows(st) {
         ['wpos', st.wpos.map((v) => (Number.isNaN(v) ? '-' : v.toFixed(3))).join(', ')],
         ['bufCount', st.bufCount],
         ['layer/record', st.layer === NO_LAYER ? '-' : `${st.layer}/${st.record}`],
+        ['flags', ['busy', 'placed', 'hostLost'].filter((k) => st[k]).join(' ') || '-'],
     ];
 }
 
@@ -264,6 +270,7 @@ function poll() {
         }
         showStatus(st);
         statusErrOut.textContent = '';
+        setJobButtons();
     });
 }
 
@@ -713,6 +720,12 @@ function setJobButtons() {
     jobRunBtn.disabled = !session || !(session.hold === 'place' || session.hold === 'release');
     for (const b of [jobPauseBtn, jobCancelBtn, jobAbortBtn]) b.disabled = !on;
     jobResumeBtn.disabled = !on || !session;
+    // A job held on the machine with no session: Start session with the same
+    // layers reattaches; Cancel or Abort closes it; Pause is refused.
+    const st = link?.status;
+    const orphan = on && !session && st?.context === MachineContext.JOB && st.hostLost === true;
+    if (orphan) jobPauseBtn.disabled = true;
+    if (!session) jobSessionOut.textContent = orphan ? 'none (a job is held on the machine: Start session with its layers reattaches, Cancel or Abort closes it)' : 'none';
 }
 
 /** The job's layers for JobSource and their names, or why it can't run. */
@@ -824,7 +837,7 @@ async function reportAfterFailure() {
         showStatus(st);
         const open = st.context === MachineContext.JOB;
         const line = open
-            ? `machine still in the job (${st.reasonName || st.stateName}), Cancel or Abort closes it`
+            ? `machine still in the job (${st.reasonName || st.stateName}${st.hostLost ? ', host lost' : ''}), Cancel or Abort closes it`
             : `machine ${st.stateName}, faults ${st.faultNames}`;
         binOut(line);
         jobInfoOut.textContent = line;
@@ -861,13 +874,13 @@ jobAbortBtn.addEventListener('click', () => {
 });
 
 // The firmware checks again, and a refusal brings the hold back (logged by
-// watchJob). A tool hold is left only from TOOL_WAIT, not while the change moves.
+// watchJob). A tool hold is left from TOOL_WAIT or PAUSED, not while the change moves.
 jobResumeBtn.addEventListener('click', async () => {
     if (!session) return;
     const held = session.hold;
     const st = link?.status;
     const moving = held && st && st.state !== MachineState.JOB ? `, ${st.stateName}` : '';
-    const node = binOut(`resume: ${held === 'tool' ? 'header resent' : held ? 'restarting from the resume point' : 'not held'}`);
+    const node = binOut(`resume: ${held ? 'restarting from the resume point' : 'not held'}`);
     const ok = await session.resume();
     node.data = node.data.replace(/\n$/, ` — ${ok ? 'accepted' : `not taken${session?.hold ? ` (${session.hold}${moving})` : ''}`}\n`);
 });
