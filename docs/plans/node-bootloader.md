@@ -1,6 +1,10 @@
 # Node bootloader: update DB32 nodes over the bus
 
-**Open.** Branches 1, 2, 2b, 3, 4a and 4b done; branch 5 not started.
+**Closed.** Every branch is merged.
+
+Current behaviour: `system/node-update.md` (and `system/nodes.md`,
+`system/bus.md` for the bootloader and the bus); this plan records how it was
+built.
 
 Today every node is flashed over UPDI (`upload_protocol = serialupdi` in
 `platformio.ini`); the application starts at address 0 and owns the chip, so
@@ -939,7 +943,44 @@ pipeline (diagram, stage table, bottleneck, which CRC covers what) and add
 the script's loop; the layer pages keep their details and the new page links
 them.
 
-**Status:** not started.
+**Status:** merged. The plan's last branch.
+
+**Outcome:**
+
+* **Deviations:**
+  * **No image metadata:** the script checks the bootloader's id and type
+    against the env's `custom_node_id` and `NODE_TYPE`. The application has
+    no version to carry.
+  * **`NODEFLASH_NODES` and `NODEFLASH_BACKUP`** override `custom_nodes` and
+    `custom_backup`: `pio run` has no `-O` to set a project option.
+    `.vscode/tasks.json` sets them from its input boxes.
+  * **A pre-script, not a post-script:** with a post-script, the env's Build
+    failed with "Nothing to build" before the script ran. Build now prints
+    how to use the targets and succeeds; Upload refuses.
+  * **A typed prompt was tried and dropped:** a sidebar task does pass
+    keyboard input to the script, but the terminal shows the prompt only
+    after Enter, even flushed.
+  * **`nodeflash.py write`** gained `--type`, `--backup` and `.hex` input;
+    `main` is split into `read()` and `write()`. A failed page isn't resumed:
+    a rerun writes the whole image.
+  * **The port** is found by the Pico's USB vendor id when none is set.
+* **Bench** (Pico on COM8):
+  * Flash node 6 with a backup: the backup read checked, 5264 bytes written
+    at ~35 ms per page, committed and read back; the backup then written
+    back from its `.bin`.
+  * `--type VACUUM` on node 6 refused before invalidating.
+  * "Nodeflash: selection" from the editor task wrote nodes 1, 2, 3, 4 and 6
+    in ~40 s, builds included.
+  * `6,5`: node 6 written, node 5 (not on the bus) failed at open, the run
+    stopped with "Written: 6".
+  * `1,6` with a backup: two checked images with one timestamp, then both
+    written.
+* **Out of scope:**
+  * **`wire.md`'s drift:** its stamp is `0d5cf2b`, behind ~3,050 lines,
+    mostly `web/src/link/`. The next branch that touches `web/src/link/`
+    re-checks it. The node-flash traffic isn't the host link's, so the page
+    needs nothing from this plan.
+  * **Host-side update:** deferred (Open questions).
 
 ## Open questions
 
