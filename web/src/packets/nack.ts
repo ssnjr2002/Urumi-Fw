@@ -31,6 +31,10 @@ export const Nack = {
     BAD_FIELD: 0x15,
     NO_RESUME: 0x16,
     AXIS_UNAVAILABLE: 0x18,
+    /** The job's session is closed: send SEQRESET, then the job's JOB_HDR. */
+    CONN_LOST: 0x19,
+    /** A reattaching JOB_HDR named another job; the text is the id sent. */
+    JOB_MISMATCH: 0x1a,
 } as const;
 export type Nack = (typeof Nack)[keyof typeof Nack];
 

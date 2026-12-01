@@ -53,6 +53,8 @@ export const STATUS_RSP_SIZE = 39;
 export const STATUS_FLAG_BUSY = 0x01;
 /** STATUS_RSP `flags` bit: `place set` stands in JOB.PLACE. */
 export const STATUS_FLAG_PLACED = 0x02;
+/** STATUS_RSP `flags` bit: the job's session is closed until its JOB_HDR reattaches. */
+export const STATUS_FLAG_HOST_LOST = 0x04;
 /** Heads STATUS_RSP carries a tool for (CFG_MAX_HEADS). */
 export const STATUS_HEADS = 2;
 

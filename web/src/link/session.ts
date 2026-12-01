@@ -42,7 +42,7 @@ export type Hold = "place" | "tool" | "paused" | "refused" | "silent" | "release
 /** Why a session failed: the controller refused the job, or the host gave up. */
 export type Fatal =
     | { readonly by: "controller"; readonly nack: Nack; readonly text: string }
-    | { readonly by: "host"; readonly why: "stall" | "crc-limit" | "job-lost" | "job-mismatch" };
+    | { readonly by: "host"; readonly why: "stall" | "crc-limit" | "job-lost" | "job-held" };
 
 export interface SessionStats {
     /** Frames written, resends included. */
@@ -181,6 +181,16 @@ export class JobSource {
     /** @internal The job from its start. */
     start(): Frames {
         return this._open(this._frames(this.jobId));
+    }
+
+    /** @internal The job header alone, for a reattach. */
+    header(): Uint8Array {
+        return this._frames(this.jobId)[0]!.packet;
+    }
+
+    /** @internal The layers from the first, for a job reattached after placement and before any layer. */
+    layers(): Frames {
+        return this._open(this._frames(this.jobId).slice(this.preflightFrames));
     }
 
     /** @internal A resume: this layer's header alone, its records from `record`, then the layers after it. */
@@ -372,18 +382,18 @@ export class Session {
     }
 
     /**
-     * Leave a hold: `paused` or `refused` at the status's resume point, `tool`
-     * by resending the refused layer once the operator has mounted and zeroed.
-     * Resolves on the controller's answer to the first frame resent: true if
-     * taken, false if refused and held again. False at once if not held so, if
-     * the machine is not in JOB (a jog or probe inside the job), or if a tool
-     * hold is not yet in TOOL_WAIT; false if the session ends first.
+     * Leave a hold: `paused`, `refused` or `tool` at the status's resume
+     * point, a tool hold once the operator has mounted and zeroed. Resolves on
+     * the controller's answer to the first frame resent: true if taken, false
+     * if refused and held again. False at once if not held so, if the machine
+     * is not in JOB (a jog or probe inside the job), or if a tool hold is
+     * still moving; false if the session ends first.
      */
     resume(): Promise<boolean> {
         const st = this._status();
         if (st?.state !== MachineState.JOB) return Promise.resolve(false);
         if (this._held === "tool") {
-            if (st.reason !== JobReason.TOOL_WAIT) return Promise.resolve(false);
+            if (st.reason !== JobReason.TOOL_WAIT && st.reason !== JobReason.PAUSED) return Promise.resolve(false);
         } else if (this._held !== "paused" && this._held !== "refused") {
             return Promise.resolve(false);
         }
@@ -401,8 +411,8 @@ export class Session {
     }
 
     /**
-     * Send the job, or take over the same job paused on the controller, and
-     * follow it until it leaves the controller. Rejects if the link closes
+     * Send the job, or reattach to the same job open on the controller whose
+     * session is closed, and follow it until it leaves the controller. Rejects if the link closes
      * first; the job stays open on the controller.
      */
     async run(): Promise<SessionResult> {
@@ -433,14 +443,15 @@ export class Session {
         let lastProgress = monotonicNow();
         let crcErrors = 0;
 
-        // Ask the controller first: a job already open is ours to take over, or
-        // not ours. The second sample is the first surely asked for after run().
+        // Ask the controller first: a job already open is taken over by a
+        // reattach, which the controller allows only to this job and only while
+        // its session is closed. The second sample is the first surely asked
+        // for after run().
         await this._nextStatus();
         const first = await this._nextStatus();
         if (first?.context === MachineContext.JOB) {
-            await this._takeOver();
-            this._placed = true;
-            await this._hold("paused");
+            if (!first.hostLost) throw new Ended({ by: "host", why: "job-held" });
+            await this._attach();
         } else {
             if (!(await this._seqReset())) throw new Ended({ by: "host", why: "stall" });
             this._source = this._job.start();
@@ -509,6 +520,12 @@ export class Session {
                 await hold(held);
                 continue;
             }
+            if (r === Nack.CONN_LOST) {
+                await this._settle();
+                await this._attach();
+                lastProgress = monotonicNow();
+                continue;
+            }
             // Any other refusal ends the job; in preflight the controller has already.
             if (!RESEND_NACKS.has(r)) throw new Ended({ by: "controller", nack: r, text: resp.text });
             if (r === Nack.CRC) {
@@ -525,40 +542,63 @@ export class Session {
     }
 
     /**
-     * Take over the job open on the controller: it must be this job, on one of
-     * its layers. A job still cutting is waited on until it pauses: the
-     * controller pauses a dry job whose host has gone. Sends only `get jobid`.
+     * Reattach to the job, then follow it from its stage: hold `place` in
+     * placement, `tool` in a tool change, `paused` in or on the way to a pause;
+     * before its first layer, send the layers. Throws Ended as _reattach().
      */
-    private async _takeOver(): Promise<void> {
-        const mismatch = new Ended({ by: "host", why: "job-mismatch" });
-        let idChecked = false;
+    private async _attach(): Promise<void> {
+        await this._reattach();
         let misses = 0;
         for (;;) {
             const st = await this._nextStatus();
-            this._checkGone();
+            this._checkEnded(st);
             if (!st) {
                 if (++misses >= STATUS_MISSES) throw new Ended({ by: "host", why: "stall" });
                 continue;
             }
-            misses = 0;
-            if (st.context !== MachineContext.JOB) throw new Ended({ by: "host", why: "job-lost" });
-            if (st.layer === undefined || !this._job.hasLayer(st.layer)) throw mismatch;
-            // Cutting, or on its way to the pause: braking, lifting (a state
-            // other than JOB inside the job), or a dwell.
-            const cutting = st.state !== MachineState.JOB || st.reason === JobReason.BUFFERING ||
-                st.reason === JobReason.RUNNING || st.reason === JobReason.HOLDING || st.reason === JobReason.DWELL;
-            const paused = st.state === MachineState.JOB && st.reason === JobReason.PAUSED;
-            if (!paused && !cutting) throw mismatch;
-            if (!idChecked) {
-                const m = /\bjobid=([0-9a-f]{8})\b/.exec(await this._command("get jobid"));
-                if (!m || parseInt(m[1]!, 16) !== this._job.jobId) throw mismatch;
-                idChecked = true;
+            if (st.hostLost) continue; // a sample from before the reattach
+            this._placed = true;
+            if (st.state === MachineState.JOB && st.reason === JobReason.PLACE) {
+                await this._hold("place");
+                this._source = this._job.layers();
+            } else if (st.state === MachineState.JOB && st.reason === JobReason.BUFFERING &&
+                (st.layer === undefined || st.layer === NO_LAYER)) {
+                this._source = this._job.layers();
+            } else if (st.state === MachineState.JOB &&
+                (st.reason === JobReason.TOOL_CHANGE || st.reason === JobReason.TOOL_WAIT)) {
+                await this._hold("tool");
+            } else {
+                await this._hold("paused");
             }
-            if (paused) {
-                this._jobSeen = true;
-                return;
-            }
+            return;
         }
+    }
+
+    /**
+     * SEQRESET, then the job's header with seq 0: the controller reopens the
+     * session if the id is this job's. Drops the window; nothing more is sent
+     * until a hold or _attach() sets the source. Throws Ended on a refusal or
+     * no reply.
+     */
+    private async _reattach(): Promise<void> {
+        if (!(await this._seqReset())) throw new Ended({ by: "host", why: "stall" });
+        this._window = [];
+        this._emitted = this._base;
+        this._next = this._base;
+        this._done = false;
+        this._source = { pull: () => null };
+        this._log("reattach");
+        await this._writer.writeFrame(stampSeq(this._job.header(), 0));
+        this._sent++;
+        const r = await this._ackSink.get(SEQRESET_WAIT_MS);
+        if (r instanceof Refusal) {
+            this._nacks++;
+            throw new Ended({ by: "controller", nack: r.code, text: r.text });
+        }
+        if (!(r instanceof Ack) || r.expectedSeq !== 1) throw new Ended({ by: "host", why: "stall" });
+        this._seq = 1;
+        this._jobSeen = true;
+        this._staleStamp = this._statusSink.sample[1];
     }
 
     /** Throws once the session can follow the job no more: dropped, or the link closed. */
@@ -640,22 +680,20 @@ export class Session {
             case "silent":
                 this._goBack();
                 return true;
-            case "tool": {
-                const moving = st.reason === JobReason.TOOL_CHANGE;
-                const waiting = st.reason === JobReason.TOOL_WAIT;
-                // Resent by itself once the change is past; in TOOL_WAIT on the operator's word.
-                if (moving || (waiting && !this._go)) return false;
+            case "tool":
+                // Left on the operator's word, from TOOL_WAIT or from PAUSED,
+                // where a change whose tool was ready goes.
+                if (!this._go || (st.reason !== JobReason.TOOL_WAIT && st.reason !== JobReason.PAUSED)) return false;
                 this._go = false;
-                this._goBack();
-                return true;
-            }
+                if (st.layer === undefined || st.record === undefined) return false;
+                return this._restart(st);
             case "paused":
             case "refused":
             case "release":
                 if (!this._go) return false;
                 this._go = false;
                 if (st.reason !== JobReason.PAUSED || st.layer === undefined || st.record === undefined) return false;
-                return this._restart(st.layer, st.record);
+                return this._restart(st);
         }
     }
 
@@ -667,15 +705,23 @@ export class Session {
         return r instanceof Ack && r.expectedSeq === 0;
     }
 
-    /** Drop the window and send the job again from (layer, record) behind a fresh seq. */
-    private async _restart(layer: number, record: number): Promise<boolean> {
-        if (!(await this._seqReset())) return false;
-        this._window = [];
-        this._emitted = this._base;
-        this._next = this._base;
-        this._seq = 0;
-        this._done = false;
-        this._source = this._job.from(layer, record);
+    /**
+     * Drop the window and send the job again from the status's resume point
+     * behind a fresh seq; reattaching first if the session was closed while
+     * held (a host that slept).
+     */
+    private async _restart(st: MachineStatus): Promise<boolean> {
+        if (st.hostLost) {
+            await this._reattach();
+        } else {
+            if (!(await this._seqReset())) return false;
+            this._window = [];
+            this._emitted = this._base;
+            this._next = this._base;
+            this._seq = 0;
+            this._done = false;
+        }
+        this._source = this._job.from(st.layer!, st.record!);
         return true;
     }
 

@@ -94,8 +94,9 @@ export interface SimOptions {
     /**
      * Check a layer header's tool against what is mounted, as JT has it: a
      * tool not mounted on the header's head, or that head without a Z zero,
-     * stops for a change (TOOL_CHANGE for `toolChangeMs`, then TOOL_WAIT) and
-     * NACKs TOOL_CHANGE until a resent header finds it mounted and zeroed.
+     * stops for a change (TOOL_CHANGE for `toolChangeMs`, then TOOL_WAIT),
+     * NACKing TOOL_CHANGE; in TOOL_WAIT a layer header at the resume point,
+     * with the tool mounted and zeroed, resumes the job.
      * `mount <head> <tool>` and `wzero z` work it. Off: headers are not checked.
      */
     tools?: { mounted?: Readonly<Record<number, number>>; zeroed?: readonly number[] };
@@ -116,8 +117,11 @@ const MOTION_SLOTS = 4;
 /** The `get` keys the Sim models (Sim._getKey). */
 const SIM_GET_KEYS = [
     "state", "ctx", "enabled", "homed", "faults", "job", "latched",
-    "probed", "pz", "pos", "jogging", "jobid", "busy", "placed",
+    "probed", "pz", "pos", "jogging", "jobid", "busy", "placed", "host",
 ] as const;
+
+/** Text commands a closed session still takes (control_plane.cpp: reads, `stop`, `cancel`). */
+const HOST_LOST_ALLOWS = new Set(["ping", "get", "stop", "cancel", "reset", "rst", "seqreset"]);
 
 export class SimTransport implements Transport {
     readonly ringSize: number;
@@ -232,7 +236,8 @@ export class SimTransport implements Transport {
     private layerOpen = false;
     private curHead = 0; // the open layer's
     private curTool = 0;
-    private toolFromPaused = false;
+    private toolWant: { head: number; tool: number } | null = null; // the tool change's head and tool
+    private lostWhy: string | null = null; // the job's session is closed (host_watch.cpp)
     /** Refuse this tool's preflight header, as the Pico would for its bbox or head. */
     refuseTool: { tool: number; code: Nack; text?: string } | null = null;
     private nextRecord = 0;
@@ -371,6 +376,7 @@ export class SimTransport implements Transport {
                     context: this.context,
                     busy: this._busy(),
                     placed: this._placed(),
+                    hostLost: this._hostLost(),
                 }),
             );
             return Promise.resolve();
@@ -598,6 +604,24 @@ export class SimTransport implements Transport {
     private _writeRecord(data: Uint8Array): void {
         const size = data.length;
         if (crc8(data, 0, size - 1) !== data[size - 1]) return; // corrupt — drop
+        // A closed session takes nothing until the job's own JOB_HDR reattaches it.
+        if (this._hostLost()) {
+            if (data[0] !== MAGIC_JOB_HDR) {
+                this._flushAck();
+                return this._nack(Nack.CONN_LOST, this.lostWhy!);
+            }
+            if (data[BEZIER_SEQ_OFFSET] !== this.expectedSeq) {
+                this.pendingAcks = 0;
+                this.reply(new Uint8Array([MAGIC_ACK, this.expectedSeq, 0]));
+                return;
+            }
+            const id = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(3, true);
+            if (id !== this.jobId) return this._nack(Nack.JOB_MISMATCH, id.toString(16).padStart(8, "0"));
+            this.lostWhy = null;
+            this.expectedSeq = (this.expectedSeq + 1) & 0xff;
+            this._markAck();
+            return;
+        }
         // A stale retransmit after a go-back is ACKed but not queued again.
         if (data[BEZIER_SEQ_OFFSET] !== this.expectedSeq) {
             this.pendingAcks = 0; // immediate: the host's resync signal
@@ -606,7 +630,7 @@ export class SimTransport implements Transport {
         }
         // A paused job gets its own NACK so the host holds rather than fails.
         // ALARM lands in BAD_STATE, which is how every alarm refuses motion.
-        let st = this.state;
+        const st = this.state;
         const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
         const m = data[0];
         const accept = (): void => {
@@ -625,6 +649,8 @@ export class SimTransport implements Transport {
             this.timeCredit = 0;
             this.preCount = data[15]!;
             this.jobId = dv.getUint32(3, true);
+            this.lostWhy = null;
+            this.toolWant = null;
             this.preIds = [];
             this.heldLayer = null;
             this.layerOpen = false;
@@ -655,28 +681,33 @@ export class SimTransport implements Transport {
         }
         const stopped = st === MachineState.JOB &&
             (this.job === JobReason.TOOL_CHANGE || this.job === JobReason.TOOL_WAIT);
-        if (st === MachineState.JOB && this.job === JobReason.PAUSED) this.heldLayer = null;
-        const resuming = m === MAGIC_LAYER_HDR && st === MachineState.JOB && !this.heldLayer &&
-            (this.job === JobReason.PAUSED || stopped);
-        // The tool and head this frame asks for: its own, or a resume's current ones.
-        const want = m === MAGIC_TOOL_HDR ? { head: data[3]!, tool: data[1]! }
-            : resuming ? { head: this.curHead, tool: this.curTool } : null;
-        if (this.checkTools) {
+        if (stopped) {
+            // Only a layer header in TOOL_WAIT, with the change's tool ready,
+            // leaves: to PAUSED, where it must name the resume point.
+            const w = this.toolWant;
+            const ready = !!w && this.mounted.get(w.head) === w.tool && this.zeroed.has(w.head);
+            if (m !== MAGIC_LAYER_HDR || this.job !== JobReason.TOOL_WAIT || !ready) return refuse(Nack.TOOL_CHANGE);
+            this.job = JobReason.PAUSED;
+        } else if (this.checkTools && st === MachineState.JOB) {
+            if (this.job === JobReason.PAUSED) this.heldLayer = null;
+            const resuming = m === MAGIC_LAYER_HDR && !this.heldLayer && this.job === JobReason.PAUSED;
+            // The tool and head this frame asks for: its own, or a resume's current ones.
+            const want = m === MAGIC_TOOL_HDR && this.heldLayer ? { head: data[3]!, tool: data[1]! }
+                : resuming ? { head: this.curHead, tool: this.curTool } : null;
             const ready = want !== null && this.mounted.get(want.head) === want.tool && this.zeroed.has(want.head);
-            if (stopped) {
-                // Only a resent header leaves, in TOOL_WAIT, with its tool ready.
-                if (!ready || this.job === JobReason.TOOL_CHANGE) return refuse(Nack.TOOL_CHANGE);
-                this.job = this.toolFromPaused ? JobReason.PAUSED : JobReason.BUFFERING;
-            } else if (want && !ready && st === MachineState.JOB && (this.heldLayer || resuming)) {
-                this.toolFromPaused = this.job === JobReason.PAUSED;
+            if (want && !ready) {
+                // The job resumes from the held layer's first record, or where it paused.
+                if (this.heldLayer) this.resumeAt = { ...this.heldLayer };
+                this.heldLayer = null;
+                this.toolWant = want;
                 this.job = JobReason.TOOL_CHANGE;
                 this.toolHead = want.head;
                 this.toolChangeAt = Date.now();
                 this.motion = [];
                 return refuse(Nack.TOOL_CHANGE);
             }
-            st = this.state;
         }
+        if (st === MachineState.JOB && this.job === JobReason.PAUSED) this.heldLayer = null;
         if (st === MachineState.JOB && this.job === JobReason.PAUSED) {
             const at = this.resumeAt;
             if (m !== MAGIC_LAYER_HDR) return refuse(Nack.PAUSED);
@@ -685,6 +716,12 @@ export class SimTransport implements Transport {
             this.resumeAt = null;
             this.curLayer = at.layer;
             this.nextRecord = at.record;
+            if (this.toolWant) {
+                this.curHead = this.toolWant.head;
+                this.curTool = this.toolWant.tool;
+                this.toolWant = null;
+            }
+            this.layerOpen = true;
             return accept();
         }
         if (st === MachineState.IDLE) {
@@ -802,6 +839,7 @@ export class SimTransport implements Transport {
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         const S = this;
         const jobPaused = (): boolean => S.state === MachineState.JOB && S.job === JobReason.PAUSED;
+        if (S._hostLost() && !HOST_LOST_ALLOWS.has(cmd)) return "err host_lost";
         const isIdlePausedAlarm = (s: MachineState): boolean =>
             s === MachineState.IDLE || s === MachineState.ALARM || jobPaused();
 
@@ -1076,18 +1114,7 @@ export class SimTransport implements Transport {
                 return "ok";
             }
             case "pause":
-                if (S.state === MachineState.JOB && S.layerOpen &&
-                    (S.job === JobReason.BUFFERING || S.job === JobReason.RUNNING)) {
-                    // The oldest queued record is the one running; an empty
-                    // ring resumes at the next.
-                    const m = S.motion[0];
-                    S.resumeAt = m ? { layer: m.layer, record: m.record }
-                                   : { layer: S.curLayer, record: S.nextRecord };
-                    S.motion = [];
-                    S.job = JobReason.PAUSED;
-                    return "ok";
-                }
-                return "err bad_state";
+                return S._pause() ? "ok" : "err bad_state";
             case "mount": {
                 const toolWait = S.state === MachineState.JOB && S.job === JobReason.TOOL_WAIT;
                 if (!S.checkTools || !(S.state === MachineState.IDLE || toolWait)) return "err bad_state";
@@ -1296,6 +1323,7 @@ export class SimTransport implements Transport {
             case "faults":    return hex(this.faults, 4);
             case "ctx":       return String(this.context);
             case "job":       return this.context === MachineContext.JOB ? String(this.job) : "-";
+            case "host":      return this.context === MachineContext.JOB ? (this._hostLost() ? "0" : "1") : "-";
             case "jobid":     return this.context === MachineContext.JOB ? this.jobId.toString(16).padStart(8, "0") : "-";
             case "resume_layer":  return this._resumeAt()?.layer.toString() ?? "-";
             case "resume_record": return this._resumeAt()?.record.toString() ?? "-";
@@ -1374,8 +1402,47 @@ export class SimTransport implements Transport {
         return this._resumeAt() ?? { layer: this.curLayer, record: this.nextRecord };
     }
 
+    /** The resume point: reported in PAUSED and in a tool change's stages. */
     private _resumeAt(): { layer: number; record: number } | null {
-        return this.context === MachineContext.JOB && this.job === JobReason.PAUSED ? this.resumeAt : null;
+        const held = this.job === JobReason.PAUSED || this.job === JobReason.TOOL_CHANGE || this.job === JobReason.TOOL_WAIT;
+        return this.context === MachineContext.JOB && held ? this.resumeAt : null;
+    }
+
+    /** Pause a cutting job; false if it isn't cutting. */
+    private _pause(): boolean {
+        if (this.state !== MachineState.JOB || !this.layerOpen ||
+            (this.job !== JobReason.BUFFERING && this.job !== JobReason.RUNNING)) return false;
+        // The oldest queued record is the one running; an empty ring resumes at the next.
+        const m = this.motion[0];
+        this.resumeAt = m ? { layer: m.layer, record: m.record } : { layer: this.curLayer, record: this.nextRecord };
+        this.motion = [];
+        this.job = JobReason.PAUSED;
+        return true;
+    }
+
+    private _hostLost(): boolean {
+        return this.lostWhy !== null && this.context === MachineContext.JOB;
+    }
+
+    /**
+     * Test hook: close the job's session as the host watch does, for a port
+     * closed (`dtr`) or a host gone quiet (`silence`, only while cutting). A
+     * cutting job pauses; one in preflight ends; any other stage is kept.
+     */
+    _dropHost(why: "dtr" | "silence"): void {
+        if (this.context !== MachineContext.JOB || this.lostWhy) return;
+        const cutting = this.state === MachineState.JOB &&
+            (this.job === JobReason.RUNNING || this.job === JobReason.DWELL ||
+             (this.job === JobReason.BUFFERING && this.layerOpen));
+        if (why === "silence" && !cutting) return;
+        this.lostWhy = why === "dtr" ? "port closed, reattach with JOB_HDR" : "host beat timeout, reattach with JOB_HDR";
+        if (this.state === MachineState.JOB && this.job === JobReason.PREFLIGHT) {
+            this.state = MachineState.IDLE;
+            this.context = MachineContext.IDLE;
+            this.lostWhy = null;
+            return;
+        }
+        if (cutting) this._pause();
     }
 
     /** Test hook: drive the sim into a running job so pause/resume can be exercised. */

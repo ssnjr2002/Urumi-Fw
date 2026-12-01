@@ -149,23 +149,27 @@ describe("wire/link/session: job life", () => {
 });
 
 describe("wire/link/session: attach", () => {
-    /** A job paused mid-stream, its first session gone. */
-    async function pausedAway(link: Link, n: number): Promise<void> {
+    /** A job paused mid-stream, its first session gone and the port dropped. */
+    async function pausedAway(link: Link, sim: SimTransport, n: number): Promise<void> {
         const { sess, done } = await start(link, n);
         await until(async () => (await link.freshStatus()).reason === JobReason.RUNNING);
         expect(await link.commands().send("pause")).toBe("ok");
         await until(() => sess.hold === "paused");
         sess._drop();
         await done;
+        sim._dropHost("dtr");
     }
 
-    it("takes over a paused job with the same id and resumes it", async () => {
-        await withLink(async (link) => {
-            await pausedAway(link, 40);
-            expect(await link.commands().send("get jobid")).toBe(`jobid=${job(40).jobId.toString(16).padStart(8, "0")}`);
+    it("reattaches to a paused job with the same id and resumes it", async () => {
+        await withLink(async (link, sim) => {
+            await pausedAway(link, sim, 40);
+            expect((await link.freshStatus()).hostLost).toBe(true);
+            expect(await link.commands().send("get host")).toBe("host=0");
+            expect(await link.commands().send("pause")).toBe("err host_lost");
             const sess = link.session(job(40));
             const done = sess.run();
             await until(() => sess.hold === "paused");
+            expect((await link.freshStatus()).hostLost).toBe(false);
             expect(await sess.resume()).toBe(true);
             await until(() => atX(link, 40));
             await sess.close();
@@ -173,19 +177,16 @@ describe("wire/link/session: attach", () => {
         }, { recordMs: 20, ringSize: 8 });
     });
 
-    it("waits on a job still cutting until it pauses", async () => {
-        await withLink(async (link) => {
+    it("reattaches to a job paused by the loss while cutting", async () => {
+        await withLink(async (link, sim) => {
             const first = await start(link, 40);
             await until(async () => (await link.freshStatus()).reason === JobReason.RUNNING);
             first.sess._drop();
             await first.done;
+            sim._dropHost("dtr");
+            expect((await link.freshStatus()).reason).toBe(JobReason.PAUSED);
             const sess = link.session(job(40));
             const done = sess.run();
-            await tick(100);
-            expect(sess.hold).toBeNull();
-            expect(sess.stats().sent).toBe(0);
-            // The sim has no host watch: pause it by hand, as a dry job would.
-            expect(await link.commands().send("pause")).toBe("ok");
             await until(() => sess.hold === "paused");
             expect(await sess.resume()).toBe(true);
             await until(() => atX(link, 40));
@@ -194,15 +195,78 @@ describe("wire/link/session: attach", () => {
         }, { recordMs: 20, ringSize: 8 });
     });
 
-    it("refuses a job with another id, sending nothing", async () => {
-        await withLink(async (link) => {
-            await pausedAway(link, 40);
+    it("another id is the controller's JOB_MISMATCH, and the job stays held", async () => {
+        await withLink(async (link, sim) => {
+            await pausedAway(link, sim, 40);
             const sess = link.session(job(41));
-            expect((await sess.run()).fatal).toEqual({ by: "host", why: "job-mismatch" });
-            expect(sess.stats().sent).toBe(0);
-            expect((await link.freshStatus()).reason).toBe(JobReason.PAUSED);
+            expect((await sess.run()).fatal).toMatchObject({ by: "controller", nack: Nack.JOB_MISMATCH });
+            expect(sess.stats().sent).toBe(1); // the job header alone
+            const st = await link.freshStatus();
+            expect(st.reason).toBe(JobReason.PAUSED);
+            expect(st.hostLost).toBe(true);
         }, { recordMs: 20, ringSize: 8 });
     });
+
+    it("a job whose session is open is job-held, sending nothing", async () => {
+        await withLink(async (link) => {
+            const first = await start(link, 40);
+            await until(async () => (await link.freshStatus()).reason === JobReason.RUNNING);
+            const sess = link.session(job(40));
+            expect((await sess.run()).fatal).toEqual({ by: "host", why: "job-held" });
+            expect(sess.stats().sent).toBe(0);
+            first.sess.abort();
+            await first.done;
+        }, { recordMs: 20, ringSize: 8 });
+    });
+
+    it("meets NACK_CONN_LOST while sending, reattaches and holds paused", async () => {
+        await withLink(async (link, sim) => {
+            const { sess, done } = await start(link, 40);
+            await until(async () => (await link.freshStatus()).reason === JobReason.RUNNING);
+            sim._dropHost("silence");
+            await until(() => sess.hold === "paused");
+            expect((await link.freshStatus()).hostLost).toBe(false);
+            expect(await sess.resume()).toBe(true);
+            await until(() => atX(link, 40));
+            await sess.close();
+            expect((await done).ok).toBe(true);
+        }, { recordMs: 20, ringSize: 8 });
+    });
+
+    it("a held session closed behind its back reattaches on resume()", async () => {
+        await withLink(async (link, sim) => {
+            const { sess, done } = await start(link, 40);
+            await until(async () => (await link.freshStatus()).reason === JobReason.RUNNING);
+            expect(await link.commands().send("pause")).toBe("ok");
+            await until(() => sess.hold === "paused");
+            sim._dropHost("dtr");
+            await until(async () => (await link.freshStatus()).hostLost === true);
+            expect(await sess.resume()).toBe(true);
+            await until(() => atX(link, 40));
+            await sess.close();
+            expect((await done).ok).toBe(true);
+        }, { recordMs: 20, ringSize: 8 });
+    });
+
+    it("reattaches in TOOL_WAIT and resumes the held layer", async () => {
+        await withLink(async (link, sim) => {
+            const first = await start(link, 3);
+            await until(async () => (await link.freshStatus()).reason === JobReason.TOOL_WAIT);
+            first.sess._drop();
+            await first.done;
+            sim._dropHost("dtr");
+            const sess = link.session(job(3));
+            const done = sess.run();
+            await until(() => sess.hold === "tool");
+            expect(await link.commands().send("mount 0 1")).toBe("ok");
+            expect(await link.commands().send("wzero z")).toBe("ok");
+            expect(await sess.resume()).toBe(true);
+            await until(() => atX(link, 3));
+            await sess.close();
+            expect((await done).ok).toBe(true);
+        }, { tools: {}, toolChangeMs: 20 });
+    });
+
 });
 
 describe("wire/link/session: job id", () => {
