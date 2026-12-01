@@ -8,10 +8,10 @@ its frames, a `Session` sends them and follows the job until it closes.
 import { Link, JobSource } from "urumi-host/link";
 ```
 
-**Checked against `4598f63`.** To see what may have changed since:
+**Checked against `475a290`.** To see what may have changed since:
 
 ```bash
-git diff 4598f63 -- web/src/link/session.ts
+git diff 475a290 -- web/src/link/session.ts
 ```
 
 | Name | Kind |
@@ -288,7 +288,7 @@ type Fatal =
 | `by` | Field | Means |
 |---|---|---|
 | `controller` | `nack` | the [`Nack`](packets.md#nack) code, named by [`names.nack()`](packets.md#names): any refusal the session neither resends, holds on nor reattaches on, a code this build doesn't know included (`BAD_CURVE`, `OUT_OF_RANGE`, `ORDER`, `BAD_FIELD`, `NOT_HOMED`, `JOB_MISMATCH` for a reattach with another job …) |
-| | `text` | the check that failed, in words, such as `"y high, tool 1"`. For display: match `nack`, never the words. |
+| | `text` | the check that failed, in words, such as `"y past max with tool 1"`. For display: match `nack`, never the words. |
 | `host` | `why: "stall"` | no reply for too long, outside a job hold |
 | | `why: "crc-limit"` | too many `Nack.CRC`: the line is bad |
 | | `why: "job-lost"` | the job left the controller without `close()` or `abort()`: a reboot, or a `cancel` from elsewhere while sending |

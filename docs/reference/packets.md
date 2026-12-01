@@ -5,10 +5,10 @@ records the host sends, the replies the controller sends back, and how the
 two share one serial stream with the text commands of
 [commands.md](commands.md).
 
-**Checked against `4598f63`.** To see what may have drifted since:
+**Checked against `475a290`.** To see what may have drifted since:
 
 ```bash
-git diff 4598f63 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
+git diff 475a290 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
 ```
 
 The controller's side is `src/rp2350/core0/usb_protocol.h`; the host's,
@@ -117,7 +117,8 @@ at once; `JOG_ACK` and `JOG_NACK` only the continuous jog, so neither reads
 the other's reply as its own.
 
 A `NACK`'s text is `len` bytes of ASCII, at most 48, naming the check that
-failed: `y high, tool 1`, `head 1 z`, `chamber 9`. It is there only on a
+failed and what to do about it: `y past max with tool 1`,
+`head 1 z not homed, home z`, `chamber 9 not on tool 1`. It is there only on a
 reason that ends the job or the transfer; on the others `len` is 0. It is for a person to
 read: a program matches the reason, never the words. The CRC8 covers every
 byte before it. `0xBB`, an older `NACK` of 3 bytes with a detail byte in
@@ -143,7 +144,7 @@ place of the text, is retired and never sent.
 | `NACK_TOOL_CHANGE` | `0x0F` | no | the job holds for a tool change; the header was not taken, and the job resumes at its layer once the tool is ready. The text says why and what to do, such as `head 0 z not zeroed, wzero z` ([jobs](../system/jobs.md) §3) | the job stream |
 | `NACK_TOOL_UNAVAILABLE` | `0x10` | yes | the head, its A, its nodes or the tool's power node can't run the tool, or the laser's node is down or excluded | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR` |
 | `NACK_OUT_OF_RANGE` | `0x11` | yes | outside the travel: no origin fits, past the work area or soft range, or the mesh takes Z out | `TOOL_HDR`, `BEZIER`, `CJOG` |
-| `NACK_NOT_HOMED` | `0x12` | yes | an axis it needs isn't homed, or a head's Z or A has no origin | `JOB_HDR`, `TOOL_HDR`, `CJOG` |
+| `NACK_NOT_HOMED` | `0x12` | yes | an axis it needs isn't homed, or a head's Z or A has no origin | `JOB_HDR`, `TOOL_HDR`, `BEZIER`, `CJOG` |
 | `NACK_NO_CONFIG` | `0x13` | yes | no valid config, or the config lacks a value this needs: `softLimits`, limits, a feed, the axis | every record |
 | `NACK_ORDER` | `0x14` | yes | a record out of the job's order | the job stream |
 | `NACK_BAD_FIELD` | `0x15` | yes | a field out of range or malformed | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR`, `CJOG`, `NODEFLASH_PAGE`, `NODEFLASH_READ` |
@@ -186,7 +187,7 @@ reattaches ([jobs](../system/jobs.md) §6).
 
 | Refusal | When |
 | --- | --- |
-| `NACK_BAD_STATE` | not IDLE: text `not idle` (a job open), else the state's name |
+| `NACK_BAD_STATE` | not IDLE: text the state's name, such as `JOB`; IDLE, but the planner held by something other than a moving jog: `planner busy, try again` |
 | `NACK_NO_CONFIG` | no config, or soft limits off on X or Y |
 | `NACK_NOT_HOMED` | X, Y or an included head's Z not homed, checked by node, whatever is selected |
 | `NACK_TOOL_UNAVAILABLE` | a configured laser's node is down or excluded |
@@ -216,7 +217,7 @@ One per tool in preflight, then one after each new layer's `LAYER_HDR`.
 | `NACK_TOOL_UNKNOWN` | a tool id the config doesn't have |
 | `NACK_TOOL_UNAVAILABLE` | the head doesn't exist, or has no A for a tangential or chamber tool, or the tool's power node is down or excluded |
 | `NACK_NOT_HOMED` | in preflight, the head's A not homed where the tool or a tool change needs it |
-| `NACK_OUT_OF_RANGE` | no origin fits the tool on an axis; in preflight, none keeps this and the earlier tools in range; after it, the current origin doesn't. The text names the axis and side. |
+| `NACK_OUT_OF_RANGE` | no origin fits the tool on an axis; in preflight, none keeps this and the earlier tools in range; after it, the current origin doesn't. The text names the axis and side, such as `x past min with tool 2`. |
 | `NACK_TOOL_CHANGE`, `NACK_BAD_STATE`, … | after preflight, as `LAYER_HDR`'s layer opening |
 
 A refusal in preflight ends the job.
@@ -242,7 +243,7 @@ Starts a layer, held until its `TOOL_HDR`; or, in a paused job or one waiting in
 | `NACK_PAUSED` | a pause is under way |
 | `NACK_ORDER` | no job open, in preflight or placing; a layer already held, or inside a contour |
 | `NACK_NO_CONFIG` | no config, or the planner lacks limits or a feed |
-| `NACK_BAD_FIELD` | a bad chamber, feed, t or p |
+| `NACK_BAD_FIELD` | a bad chamber, feed, t or p; the text names it, such as `plunge 0.80 mm into bed, max overcut 0.50` |
 | `NACK_NO_RESUME` | resuming, not naming where the job stopped |
 | `NACK_TOOL_UNKNOWN` | resuming, the current tool is no longer in the config |
 | `NACK_TOOL_UNAVAILABLE` | the head doesn't exist, or has no A for the tool |
@@ -281,7 +282,8 @@ How the planner checks and runs a piece is in
 | `NACK_ORDER` | no layer open, a layer held, or in preflight |
 | `NACK_OUT_OF_RANGE` | a control point outside the work area or the soft range, or a move the record makes would leave a range: the text names it and how far, such as `z lift 3.20 mm over max` ([jobs](../system/jobs.md) §1) |
 | `NACK_NO_CONFIG` | the planner lacks limits or a feed |
-| `NACK_BAD_STATE` | no head selected, or the planner refuses it for state |
+| `NACK_NOT_HOMED` | a tangential or chamber layer with A not homed: `a axis not homed, home a` |
+| `NACK_BAD_STATE` | no head selected, or a pause or abort is under way: `job is stopping` |
 | `NACK_BAD_CURVE` | the curve fails its checks or breaks its contour's framing |
 | `NACK_FULL` | the planner queue is full |
 

@@ -1,9 +1,9 @@
 # Jobs
 
-**Checked against `4598f63`.** To see what may have changed since:
+**Checked against `475a290`.** To see what may have changed since:
 
 ```bash
-git diff 4598f63 -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
+git diff 475a290 -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
 ```
 
 Commands, replies and code names are written as the
@@ -173,7 +173,8 @@ The curve's refusal names the move that failed and how far out it went:
 | `LAYER_HDR`, `BEZIER` before preflight ends | `ORDER` |
 
 Each refusal that ends the job carries a short text naming the check that
-failed, such as `head 1 z` or `x high, tool 2`.
+failed and what to do about it, such as `head 1 z not homed, home z` or
+`x past max with tool 2`.
 
 The code: `acceptJobHdr()` and `preflightTool()` in `data_plane.cpp`;
 `layerOrigins()` and `layerOriginsNarrow()` in `ops/layer.cpp`.
@@ -303,7 +304,9 @@ the layer's motion: the actual cut feed and plunge feed, how high the
 material's top is, how deep to cut, and, for tools that turn, how the A axis
 should behave. Some combinations are refused at this point. A plunge depth
 that would cut further below the material than the tool's `maxOvercut`
-allows is one; a tool that needs an A axis on a head without one is another.
+allows is one, refused with the depth and the limit, such as
+`plunge 0.80 mm into bed, max overcut 0.50`; a tool that needs an A axis on
+a head without one is another.
 
 ### Is the tool ready?
 
@@ -749,7 +752,8 @@ session stops with an error, the refusal's code and its text, for any
 refusal but the ones it resends (`NACK_CRC`, `NACK_FULL`, `NACK_BUSY`,
 `NACK_ABORTING`), holds on (`NACK_PAUSED`, `NACK_TOOL_CHANGE`,
 `NACK_NO_RESUME`) or reattaches on (`NACK_CONN_LOST`): a curve the controller won't take (`NACK_BAD_CURVE`), one
-out of range (`NACK_OUT_OF_RANGE`), a tool, field or order refusal, and a
+out of range (`NACK_OUT_OF_RANGE`), a turning tool's curve with A not homed
+(`NACK_NOT_HOMED`, `a axis not homed, home a`), a tool, field or order refusal, and a
 code it doesn't know. It also stops after too many corrupted packets in a
 row.
 

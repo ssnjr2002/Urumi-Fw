@@ -14,10 +14,10 @@ does.
 import { packLayerHdr, crc8, MachineState, Nack, names } from "urumi-host/packets";
 ```
 
-**Checked against `a85d79b`.** To see what may have changed since:
+**Checked against `475a290`.** To see what may have changed since:
 
 ```bash
-git diff a85d79b -- web/src/packets/
+git diff 475a290 -- web/src/packets/
 ```
 
 Every encoder returns one whole record, ending in its CRC8. A record that
@@ -300,7 +300,7 @@ A `Refusal`:
 | Property | Type | |
 |---|---|---|
 | `code` | `Nack` | why |
-| `text` | `string` | the first check that failed, in words, such as `"y high, tool 1"` or `"chamber 9"`. Empty on a `JOG_NACK` and on the codes that carry none. For display: match `code`, never the words. |
+| `text` | `string` | the first check that failed, in words, such as `"y past max with tool 1"` or `"chamber 9 not on tool 1"`. Empty on a `JOG_NACK` and on the codes that carry none. For display: match `code`, never the words. |
 
 **Exceptions**
 
@@ -373,7 +373,7 @@ and one reading a capture see the same word.
 ```ts
 import { names } from "urumi-host/packets";
 
-show(`${names.nack(r.code)} ${r.text}`);   // "OUT_OF_RANGE y high, tool 1"
+show(`${names.nack(r.code)} ${r.text}`);   // "OUT_OF_RANGE y past max with tool 1"
 ```
 
 A value this build doesn't know prints as the enum and the number, such
