@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""nodeflash.py — read a node's application flash through the Pico.
+"""nodeflash.py — read or write a node's application flash through the Pico.
 
-Opens the NODEFLASH context on one node (`nodeflash <id>`), reads its image
-with NODEFLASH_READ records, and closes the context (`nodeflash_end`), which
-restores the node's exclusion as it was. Records: src/rp2350/core0/usb_protocol.h.
+Opens the NODEFLASH context on one node (`nodeflash <id>`), reads or writes
+its image with NODEFLASH_READ / NODEFLASH_PAGE records, and closes the context
+(`nodeflash_end`), which restores the node's exclusion as it was. Records:
+src/rp2350/core0/usb_protocol.h. env:nodeflash drives `write` from PlatformIO.
+
+A write refuses a node whose bootloader id differs from --id, or whose type
+differs from --type; with --backup it reads the committed image first. It
+invalidates, writes the pages, commits with the folded CRC, and reads back.
 
 Three checks on a read:
   * each NODEFLASH_DATA frame's CRC8;
@@ -14,17 +19,21 @@ Three checks on a read:
 Usage:
     python scripts/nodeflash.py --port COM8 --id 3 info
     python scripts/nodeflash.py --port COM8 --id 3 read backup.bin
+    python scripts/nodeflash.py --port COM8 --id 3 write .pio/build/node3/firmware.hex \
+        --type STEPPER --backup node3.bin
 
 Requires: pyserial
 """
 import argparse
-import re
+import os
 import struct
 import sys
 import time
 import zlib
 
 import serial
+
+from node_console import read_defines, read_hex
 
 APP_START = 0x0C00
 PAGE = 512
@@ -166,6 +175,71 @@ def parse_info(line):
     return dict(kv.split("=") for kv in line[3:].split())
 
 
+def node_type(name):
+    """A NODE_TYPE_* name (with or without the prefix) or a number."""
+    try:
+        return int(name, 0)
+    except ValueError:
+        types = read_defines("include/common.h", "NODE_TYPE_")
+        key = name if name.startswith("NODE_TYPE_") else "NODE_TYPE_" + name.upper()
+        if key not in types:
+            raise SystemExit(f"unknown node type {name}")
+        return types[key]
+
+
+def load_image(path):
+    """A .hex from the build, or a .bin from APP_START."""
+    if path.lower().endswith(".hex"):
+        return read_hex(path)
+    return open(path, "rb").read()
+
+
+def read(p, info, out, length=None):
+    """Read the image to `out`; True if every check passed."""
+    image_len = int(info["len"])
+    length = length or image_len
+    if not length:
+        print("no committed image; pass --length")
+        return False
+    span = (length + PAGE - 1) // PAGE * PAGE
+    print(f"reading 0x{APP_START:05x}..0x{APP_START + span:05x}")
+    data, end_crc = p.read_range(APP_START, span)
+
+    ok = True
+    mine = zlib.crc32(data)
+    print(f"READ_END crc 0x{end_crc:08x}, received 0x{mine:08x}:",
+          "match" if mine == end_crc else "MISMATCH")
+    ok &= mine == end_crc
+    if info["valid"] == "1" and image_len <= len(data):
+        folded = folded_crc(int(info["id"]), data[:image_len])
+        want = int(info["crc"], 16)
+        print(f"folded crc 0x{folded:08x}, node's 0x{want:08x}:",
+              "match" if folded == want else "MISMATCH")
+        ok &= folded == want
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "wb") as f:
+        f.write(data[:length])
+    print(f"wrote {length} bytes to {out}")
+    return ok
+
+
+def write(p, info, image):
+    """Write and commit `image`, then read it back; True if it matches."""
+    span = (len(image) + PAGE - 1) // PAGE * PAGE
+    crc = folded_crc(int(info["id"]), image)
+    print(f"writing {len(image)} bytes, folded crc 0x{crc:08x}")
+    print("invalidate:", p.command("nodeflash_invalidate"))
+    p.write_pages(APP_START, image + b"\xff" * (span - len(image)))
+    r = p.command(f"nodeflash_commit {len(image)} 0x{crc:08x}", timeout=10.0)
+    print("commit:", r)
+    info = parse_info(p.command("nodeflash_info"))
+    print("info:", info)
+    data, _ = p.read_range(APP_START, span)
+    same = data[:len(image)] == image
+    print("read back:", "match" if same else "MISMATCH")
+    return r == "ok" and info["valid"] == "1" and same
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", required=True)
@@ -177,9 +251,13 @@ def main():
     rd.add_argument("--length", type=lambda s: int(s, 0),
                     help="bytes from APP_START; default the committed image's")
     wr = sub.add_parser("write")
-    wr.add_argument("image", help="the application image (.bin), from APP_START")
+    wr.add_argument("image", help="the application image: .hex, or .bin from APP_START")
+    wr.add_argument("--type", help="refuse unless the node is this NODE_TYPE_* (name or number)")
+    wr.add_argument("--backup", metavar="FILE",
+                    help="read the committed image to FILE first; skipped if there is none")
     args = ap.parse_args()
 
+    image = load_image(args.image) if args.action == "write" else None
     p = Pico(args.port)
     print("state:", p.command("get state"))
     r = p.command(f"nodeflash {args.id}", timeout=10.0)
@@ -193,49 +271,22 @@ def main():
         info = parse_info(line)
         if args.action == "info":
             return 0
+        if args.action == "read":
+            return 0 if read(p, info, args.out, args.length) else 2
 
-        if args.action == "write":
-            image = open(args.image, "rb").read()
-            span = (len(image) + PAGE - 1) // PAGE * PAGE
-            node_id = int(info["id"])
-            crc = folded_crc(node_id, image)
-            print(f"writing {len(image)} bytes, folded crc 0x{crc:08x}")
-            print("invalidate:", p.command("nodeflash_invalidate"))
-            p.write_pages(APP_START, image + b"\xff" * (span - len(image)))
-            r = p.command(f"nodeflash_commit {len(image)} 0x{crc:08x}", timeout=10.0)
-            print("commit:", r)
-            info = parse_info(p.command("nodeflash_info"))
-            print("info:", info)
-            data, end_crc = p.read_range(APP_START, span)
-            same = data[:len(image)] == image
-            print("read back:", "match" if same else "MISMATCH")
-            return 0 if r == "ok" and info["valid"] == "1" and same else 2
-
-        image_len = int(info["len"])
-        length = args.length or image_len
-        if not length:
-            print("no committed image; pass --length")
+        if int(info["id"]) != args.id:
+            print(f"refused: the bootloader's id is {info['id']}, not {args.id}")
             return 1
-        span = (length + PAGE - 1) // PAGE * PAGE
-        print(f"reading 0x{APP_START:05x}..0x{APP_START + span:05x}")
-        data, end_crc = p.read_range(APP_START, span)
-
-        ok = True
-        mine = zlib.crc32(data)
-        print(f"READ_END crc 0x{end_crc:08x}, received 0x{mine:08x}:",
-              "match" if mine == end_crc else "MISMATCH")
-        ok &= mine == end_crc
-        if info["valid"] == "1" and image_len <= len(data):
-            prefix = bytes([int(info["id"])]) + struct.pack("<I", APP_START)
-            folded = zlib.crc32(data[:image_len], zlib.crc32(prefix))
-            want = int(info["crc"], 16)
-            print(f"folded crc 0x{folded:08x}, node's 0x{want:08x}:",
-                  "match" if folded == want else "MISMATCH")
-            ok &= folded == want
-        with open(args.out, "wb") as f:
-            f.write(data[:length])
-        print(f"wrote {length} bytes to {args.out}")
-        return 0 if ok else 2
+        if args.type is not None and int(info["type"]) != node_type(args.type):
+            print(f"refused: node {args.id} is type {info['type']}, not {args.type}")
+            return 1
+        if args.backup:
+            if info["valid"] != "1":
+                print("backup skipped: no committed image")
+            elif not read(p, info, args.backup):
+                print("backup failed; nothing written")
+                return 2
+        return 0 if write(p, info, image) else 2
     finally:
         print("nodeflash_end:", p.command("nodeflash_end", timeout=10.0))
         print("state:", p.command("get state"))

@@ -1,0 +1,38 @@
+{
+  // Terminal → Run Task → "Nodeflash: selection": env:nodeflash's Flash
+  // selection, with the nodes and the backup asked for in input boxes.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Nodeflash: selection",
+      "type": "process",
+      "command": "${env:HOME}/.platformio/penv/bin/platformio",
+      "windows": {
+        "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\platformio.exe"
+      },
+      "args": ["run", "-e", "nodeflash", "-t", "flash_selection"],
+      "options": {
+        "env": {
+          "NODEFLASH_NODES": "${input:nodeflashNodes}",
+          "NODEFLASH_BACKUP": "${input:nodeflashBackup}"
+        }
+      },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "nodeflashNodes",
+      "type": "promptString",
+      "description": "Nodes to flash over the bus, e.g. 3 or 1-3,6",
+      "default": "1-8"
+    },
+    {
+      "id": "nodeflashBackup",
+      "type": "pickString",
+      "description": "Back up each node's image first?",
+      "options": ["no", "yes"],
+      "default": "no"
+    }
+  ]
+}
