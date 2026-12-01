@@ -1,6 +1,9 @@
 # Connection lost: holding the job, and reattaching by job id
 
-**Open.** Branches 1, 2 and 3 are merged; branch 4 is planned.
+**Closed.** All four branches are merged.
+
+Current behaviour: [`system/jobs.md`](../system/jobs.md) (§6, §7); this
+plan records how it was built.
 
 Replaces the host watch's dry-queue pause ([host-watch.md](host-watch.md)).
 When the host goes away mid-job, the job holds at once in a new reason,
@@ -273,9 +276,7 @@ queued. Only the session that was refused knows, from its window. And in
   by branch 2's flag.
 * Branch 2: merged. Unblocks branch 3.
 * Branch 3: merged. Unblocks branch 4.
-* Branch 4: Read phase done. Its worktree, `../urumi-conn-lost-web`, holds
-  uncommitted packet edits and `4ec456a`, which `292cb6d` supersedes; it
-  rebases onto `main`, dropping `4ec456a`.
+* Branch 4: merged. Closes the plan.
 
 ## Outcome: branch 1
 
@@ -342,3 +343,29 @@ queued. Only the session that was refused knows, from its window. And in
 * **Bench deferred,** with branch 4: a tool change for a new layer and from
   a pause, resumed by the same session and by one that took over; a wrong
   resume header in `TOOL_WAIT`; the port dropped in `PREFLIGHT`.
+
+## Outcome: branch 4
+
+* **Deviations.** A `tool` hold is left by `resume()` from `TOOL_WAIT` or
+  `PAUSED` (where a change whose tool was ready lands); it no longer
+  resends by itself once the change is past. `resume()` reattaches first if
+  the flag was set during a hold, so a session that slept carries on. A
+  job reattached in `PLACE` holds `place`, then sends the layers from the
+  first; a session never resends the preflight frames.
+* **The demo** gets a `flags` row (`busy`, `placed`, `hostLost`) in place
+  of a row for the flag alone; with a job held and no session, the job
+  line says Start session reattaches, and Pause is disabled.
+* **The sim** models the tool change as branch 3: back to `PAUSED`, the
+  resume point reported in tool stages, only a `LAYER_HDR` passing in
+  `TOOL_WAIT`. A change whose tool is ready by the time it starts is not
+  modelled. `_dropHost()` covers `dtr` and `silence`; no session test
+  covers a drop in preflight.
+* **Found, left as is.** `pnpm typecheck` in a worktree with a junctioned
+  `node_modules` fails on pnpm's dependency check, which runs `pnpm
+  install`; `npx tsc`, `npx eslint` and `npx vitest` run clean.
+* **Tests.** typecheck and lint clean; 681 passed, 1 skipped. The demo was
+  not run in a browser.
+* **Bench deferred,** with branches 2 and 3, flashed together: a port
+  dropped while cutting, in `PLACE`, in `TOOL_WAIT` and in `PREFLIGHT`,
+  each taken over by a reloaded demo; a wrong job taken over; a session
+  left silent past `HOST_TIMEOUT_MS`.
