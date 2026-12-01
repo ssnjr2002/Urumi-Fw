@@ -11,6 +11,7 @@
 #include "../config/machine_cfg.h"
 #include "bus.h"
 #include "../../ipc/core1_rpc.h"
+#include "../../ipc/shared_state.h"   // machineContext
 
 // What checkPending found wrong, worst first.
 enum PendingFault : uint8_t { PF_NONE, PF_TIMEOUT, PF_FENCED, PF_WRONG_TYPE };
@@ -136,4 +137,31 @@ void axesSelectHead(uint8_t h, const char** why) {
     configSlotMap(machineCfg(), h, SLOT_NONE, map);
     axesMapApply(map, /*keepWrongType=*/false, why);
     framesSelectHead(h);
+}
+
+void axesSelectAnchor(bool keepWrongType, const char** why) {
+    const char* unused;
+    if (!why) why = &unused;
+    *why = nullptr;
+    const MachineCfg& c = machineCfg();
+    if (!c.laser.node) {
+        for (uint8_t h = 0; h < c.headCount; h++)
+            if (c.heads[h].xOffset == 0.0f && c.heads[h].yOffset == 0.0f) {
+                axesSelectHead(h, why);
+                return;
+            }
+        *why = "no_head";
+        return;
+    }
+    // The laser has no slot: no jog moves a head. A held job keeps Z and A to
+    // resume on.
+    const bool job = machineContext == CTX_JOB;
+    if (!job || axesReqAt(SLOT_X) == SLOT_NONE || axesReqAt(SLOT_Y) == SLOT_NONE) {
+        uint8_t map[4];
+        configSlotMap(c, c.defaultHead, SLOT_NONE, map);
+        map[SLOT_Z] = job ? axesReqAt(SLOT_Z) : SLOT_NONE;
+        map[SLOT_A] = job ? axesReqAt(SLOT_A) : SLOT_NONE;
+        axesMapApply(map, keepWrongType, why);
+    }
+    if (!framesSelectLaser() && !*why) *why = "unmapped";
 }

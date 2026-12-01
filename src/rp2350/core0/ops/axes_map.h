@@ -36,3 +36,10 @@ bool axisNodeInConfig(uint8_t node);
 // Select head `h` (`select`): apply its slot map, then make it the controlled
 // point. Bus I/O; at rest only. `*why` as axesMapApply.
 void axesSelectHead(uint8_t h, const char** why);
+
+// Select the anchor (`select anchor`). With a laser: map the default head's X
+// and Y if either is missing, release Z and A (kept in a job), select the
+// laser and turn it on. Without: select the head with no XY offset
+// (`no_head` if none). Bus I/O; at rest only. `keepWrongType` and `*why` as
+// axesMapApply.
+void axesSelectAnchor(bool keepWrongType, const char** why);

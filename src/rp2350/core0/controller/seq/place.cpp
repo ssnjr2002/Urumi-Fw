@@ -94,15 +94,11 @@ static void openWindow(void) {
 }
 
 static bool selectPointer(void) {
-    const MachineCfg& c = machineCfg();
-    if (c.laser.node) return framesSelectLaser();
-    for (uint8_t h = 0; h < c.headCount; h++) {
-        if (c.heads[h].xOffset != 0.0f || c.heads[h].yOffset != 0.0f) continue;
-        const char* why = nullptr;
-        axesSelectHead(h, &why);
-        return !why && framesSelected() == h;
-    }
-    return false;
+    const char* why;
+    axesSelectAnchor(/*keepWrongType=*/false, &why);
+    if (why) return false;
+    const uint8_t s = framesSelected();
+    return machineCfg().laser.node ? s == FRAMES_ANCHOR : s < machineCfg().headCount;
 }
 
 static void start(void) {
