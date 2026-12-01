@@ -68,7 +68,8 @@ itself:
 * **Is the machine free and configured?** It must be idle, with a valid
   config loaded.
 * **Does the machine know where it is?** X, Y and every head's Z must have
-  been homed. Without that, a position on the bed means nothing.
+  been homed. This is checked by node, whatever is selected: the job
+  selects for itself. Without that, a position on the bed means nothing.
 * **Are the soft limits on for X and Y?** Soft limits are the edges of the
   travel the controller allows. The fit check below needs them: without
   edges, every position "fits".
@@ -200,7 +201,8 @@ there even if a tool could.
 When the last tool header is accepted, the job moves to the `PLACE` state
 and the controller:
 
-1. selects the pointer, and turns the laser on;
+1. selects the pointer, as `select anchor` does, and turns the laser on;
+   if it can't, the job ends;
 2. parks every Z, so nothing drags across the material while the dot moves;
 3. moves the dot to a starting point, the **handoff**.
 
@@ -304,7 +306,10 @@ If the layer is on a different head, the controller has to switch heads.
 That means remapping which motors respond to which axis, which is done by
 talking to the nodes over the bus. It can only do that while the bus is free,
 which means the machine must be at rest, as in a paused job. Otherwise the
-switch is treated like a missing tool: the job stops for a tool change.
+switch is treated like a missing tool: the job stops for a tool change. A
+head that won't select at rest (a node doesn't answer, say) refuses the
+layer header with `NACK_AXIS_UNAVAILABLE`, `head 1 not selected: <why>`, and
+the job ends.
 
 ### Tool change
 

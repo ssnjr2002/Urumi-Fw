@@ -1,9 +1,9 @@
 # Controller
 
-**Checked against `d50b174`.** To see what may have changed since:
+**Checked against `83966dd`.** To see what may have changed since:
 
 ```bash
-git diff d50b174 -- src/rp2350/core0/ops/machine.h src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/sequence.h src/rp2350/core0/ops/sequence.cpp src/rp2350/core0/ops/runner.h src/rp2350/core0/ops/runner.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/ipc/shared_state.h
+git diff 83966dd -- src/rp2350/core0/ops/machine.h src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/sequence.h src/rp2350/core0/ops/sequence.cpp src/rp2350/core0/ops/runner.h src/rp2350/core0/ops/runner.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/ipc/shared_state.h
 ```
 
 Commands, replies, status keys and code names are written as the
@@ -89,8 +89,9 @@ Power-on and `reset` run the same sequence:
 4. The boot (`busBoot()`, [bus](bus.md) §6) includes every node the config
    marks `required` and every touched one that was included; every other id
    is excluded.
-5. With no node down that counts (`F_BUS`), the default head's axis map is
-   applied.
+5. With no node down that counts (`F_BUS`), the default selection is
+   applied: the anchor, with X and Y mapped and the laser on, or without a
+   laser the default head's axis map.
 6. `ready`.
 
 `reset` restarts the loop, not the chip: USB stays up.
@@ -147,8 +148,9 @@ The faults (`machineFaults()`) are a 16-bit mask; its values are the wire's (`ST
   e-stop request (`estopRequested`) and tears down; Core 1 drops the ring,
   sweeps the bus safe and sets the e-stop swept (`estopSwept`). Every node's datum is lost. The machine shows ESTOP
   until the sweep and ALARM after, so ALARM always means the bus is parked.
-  `unstop` makes safe every touched, unexcluded node and clears the latch only
-  when all of them confirm.
+  Make-safe turns the laser off. `unstop` makes safe every touched,
+  unexcluded node and clears the latch only when all of them confirm, then
+  selects as boot does (step 5), keeping the work offsets.
 
 **`unalarm`** clears the event bits, whose cleanup already ran, then fixes the
 held bits in order and stops at the first it can't fix:

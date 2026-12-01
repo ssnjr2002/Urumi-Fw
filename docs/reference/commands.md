@@ -4,10 +4,10 @@ Every text command the controller answers: every row of its command tables
 (`kCommands` and `kControllerCommands` in
 `src/rp2350/core0/control_plane.cpp`), and every key `get` reads.
 
-**Checked against `d50b174`.** To see what may have drifted since:
+**Checked against `83966dd`.** To see what may have drifted since:
 
 ```bash
-git diff d50b174 -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
+git diff 83966dd -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
 ```
 
 Strings are written as the [notation](../README.md#notation) says. Binary
@@ -251,7 +251,7 @@ n (or head n, for `unlocked`), whether mapped or not.
 | `mpos` | `x,y,z,a`: machine position, mm and degrees; `-` per axis unbound or unhomed | |
 | `wpos` | `x,y,z,a`: work position of the selected tip (the blade tip with an `offsetMm`) less the work offset; A the edge heading (`mpos` A + the tool's `aOffsetDeg`) folded to (−180, 180]. `-` per axis unbound or unhomed; X, Y with no head; Z until the head's Z is zeroed. `STATUS_RSP` carries NaN for each `-` | |
 | `head` | the controlled point: a head index, or `anchor` (the laser) | none selected |
-| `laser` | `on` or `off`, as its node last acked `CMD_LASER`; `?` before the first command or after a failed one | no laser |
+| `laser` | `on` or `off`, as its node last acked `CMD_LASER` or `off` after a make-safe; `?` before the first command or after a failed one | no laser |
 | `tools` | the tool id each head has mounted, head order, `-` for none | no config |
 | `unlocked` | mask by head: holders that can release now (IDLE or JOB.TOOL_WAIT, nothing running, its A homed and inside `heads[].a.unlockRange`) | no head has an `unlockRange` |
 | `late` | planner blocks Core 1 found late, since boot: a job lands PAUSED, a jog holds and runs on | |
@@ -391,7 +391,8 @@ stop
 ```
 
 E-stop: latches, voids every origin, fences every bound slot. The controller
-flushes motion and makes the bus safe; ALARM shows once it has.
+flushes motion and makes the bus safe, which turns the laser off; ALARM
+shows once it has.
 
 **Replies:** `ok`
 **Runs:** `any`
@@ -403,8 +404,10 @@ unstop
 ```
 
 Makes safe every touched node that isn't excluded, refused until all confirm.
-Then forgets the maps and clears the latch: IDLE (or ALARM on a held fault),
-unmapped, de-energised, nothing homed.
+Then forgets the maps, clears the latch and selects as boot does: the anchor
+with the laser on, or without a laser the default head. IDLE (or ALARM on a
+held fault or a node that won't map), de-energised, nothing homed; the work
+offsets are kept.
 
 **Replies:**
 
@@ -572,7 +575,8 @@ Relays disable to one node and voids its origin.
 makesafe <id>
 ```
 
-The node de-energises, clears its datum and drops its slot. Confirmed, the
+The node de-energises, clears its datum, drops its slot and turns its laser
+off. Confirmed, the
 controller drops it from the slot and axes maps; unconfirmed, its slot stays
 fenced.
 
@@ -593,7 +597,9 @@ slot_map <n0> <n1> <n2> <n3>
 
 Binds any nodes to stream slots 0–3, no config needed; `-` or `0` for none. A
 node that doesn't engage leaves the map unmet (UNMAPPED). Bare reads the
-binding.
+binding. It sits below the selection and changes neither it nor the laser:
+after `slot_map - - - -` the status can still read `anchor` while jogs are
+refused `NACK_AXIS_UNAVAILABLE`.
 
 **Replies:**
 

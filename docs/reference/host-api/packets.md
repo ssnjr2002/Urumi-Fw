@@ -14,10 +14,10 @@ does.
 import { packLayerHdr, crc8, MachineState, Nack, names } from "urumi-host/packets";
 ```
 
-**Checked against `f5fdc2d`.** To see what may have changed since:
+**Checked against `83966dd`.** To see what may have changed since:
 
 ```bash
-git diff f5fdc2d -- web/src/packets/
+git diff 83966dd -- web/src/packets/
 ```
 
 Every encoder returns one whole record, ending in its CRC8. A record that
@@ -356,6 +356,7 @@ fix, and a code the session waits out needs none.
 | `ORDER` | `0x14` | yes | a record out of the job's order | stream | ends |
 | `BAD_FIELD` | `0x15` | yes | a field out of range or malformed | both | ends |
 | `NO_RESUME` | `0x16` | no | a resume header off the resume point; the status has the point | stream | holds |
+| `AXIS_UNAVAILABLE` | `0x18` | yes | an axis it needs can't be put under control now: the layer's head won't select, or the jog's axis isn't in the selection | both | ends |
 
 `0x03`, `0x05`, `0x09` and `0x0E` are unused. A refused jog doesn't
 start, whatever its code, and a `JOG_NACK` never carries text.

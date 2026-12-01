@@ -5,10 +5,10 @@ records the host sends, the replies the controller sends back, and how the
 two share one serial stream with the text commands of
 [commands.md](commands.md).
 
-**Checked against `0bb8b6e`.** To see what may have drifted since:
+**Checked against `83966dd`.** To see what may have drifted since:
 
 ```bash
-git diff 0bb8b6e -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
+git diff 83966dd -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
 ```
 
 The controller's side is `src/rp2350/core0/usb_protocol.h`; the host's,
@@ -144,6 +144,7 @@ place of the text, is retired and never sent.
 | `NACK_BAD_FIELD` | `0x15` | yes | a field out of range or malformed | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR`, `CJOG`, `NODEFLASH_PAGE`, `NODEFLASH_READ` |
 | `NACK_NO_RESUME` | `0x16` | no | resuming, the `LAYER_HDR` doesn't name where the job stopped (`get resume_layer resume_record`) | `LAYER_HDR` |
 | `NACK_NODE` | `0x17` | yes | the node refused a page or didn't answer; the text is the address and the bus result, such as `0x01200 nak bad_arg` | `NODEFLASH_PAGE`, `NODEFLASH_READ` |
+| `NACK_AXIS_UNAVAILABLE` | `0x18` | yes | an axis it needs can't be put under control now: the layer's head won't select, or a jog's axis has no mapped node | `LAYER_HDR`, `CJOG` |
 
 `0x03`, `0x05`, `0x09` and `0x0E` are unused.
 
@@ -179,7 +180,7 @@ Opens a job from IDLE.
 | --- | --- |
 | `NACK_BAD_STATE` | not IDLE: text `not idle` (a job open), else the state's name |
 | `NACK_NO_CONFIG` | no config, or soft limits off on X or Y |
-| `NACK_NOT_HOMED` | X, Y or an included head's Z not homed |
+| `NACK_NOT_HOMED` | X, Y or an included head's Z not homed, checked by node, whatever is selected |
 | `NACK_TOOL_UNAVAILABLE` | a configured laser's node is down or excluded |
 | `NACK_BAD_FIELD` | a version other than 1, or a tool count outside 1–4 |
 | `NACK_BUSY` | IDLE, but a jog still holds the planner |
@@ -236,7 +237,8 @@ Starts a layer, held until its `TOOL_HDR`; or, in a paused job, resumes it.
 | `NACK_BAD_FIELD` | a bad chamber, feed, t or p |
 | `NACK_NO_RESUME` | resuming, not naming where the job stopped |
 | `NACK_TOOL_UNKNOWN` | resuming, the current tool is no longer in the config |
-| `NACK_TOOL_UNAVAILABLE` | the head doesn't exist, has no A for the tool, or its nodes won't map |
+| `NACK_TOOL_UNAVAILABLE` | the head doesn't exist, or has no A for the tool |
+| `NACK_AXIS_UNAVAILABLE` | at rest, the head won't select: `head 1 not selected: <why>`, the why as `select` answers it |
 | `NACK_TOOL_CHANGE` | the layer's tool is not mounted and zeroed on its head; the job holds for a change and the header is not taken |
 | `NACK_BAD_STATE` | the job can't hold for a tool change |
 
@@ -319,6 +321,7 @@ holds a direction. What a jog does is in
 | `NACK_CRC` | the CRC8 doesn't match |
 | `NACK_BAD_FIELD` | a direction outside −1 to +1, or a speed of 0 |
 | `NACK_MIXED_AXES` | directions in more than one axis set |
+| `NACK_AXIS_UNAVAILABLE` | an axis with no node mapped: not in the selection |
 | `NACK_BUSY` | a step or sequence holds the machine, or other motion holds the planner |
 | `NACK_NO_CONFIG` | no config; the axis isn't configured, or its jog feed is 0 |
 | `NACK_NOT_HOMED` | unhomed without `jogUnhomed` |

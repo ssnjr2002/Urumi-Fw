@@ -1,9 +1,9 @@
 # Wire
 
-**Checked against `5c739a1`.** To see what may have changed since:
+**Checked against `83966dd`.** To see what may have changed since:
 
 ```bash
-git diff 5c739a1 -- src/rp2350/core0/core0.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/usb_protocol.h src/rp2350/core0/host_watch.cpp web/src/link/ web/src/transport/ scripts/nodeflash.py
+git diff 83966dd -- src/rp2350/core0/core0.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/usb_protocol.h src/rp2350/core0/host_watch.cpp web/src/link/ web/src/transport/ scripts/nodeflash.py
 ```
 
 Commands, replies, status keys and code names are written as the
