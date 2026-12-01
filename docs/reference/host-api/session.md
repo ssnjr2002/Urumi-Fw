@@ -8,10 +8,10 @@ its frames, a `Session` sends them and follows the job until it closes.
 import { Link, JobSource } from "urumi-host/link";
 ```
 
-**Checked against `a85d79b`.** To see what may have changed since:
+**Checked against `4598f63`.** To see what may have changed since:
 
 ```bash
-git diff a85d79b -- web/src/link/session.ts
+git diff 4598f63 -- web/src/link/session.ts
 ```
 
 | Name | Kind |
@@ -91,6 +91,7 @@ A job running on the link. Made by
 | Property | Type | |
 |---|---|---|
 | `hold` | `Hold \| null` | why the session isn't sending; `null` while it sends or has sent everything |
+| `holdText` | `string` | the controller's text for the refusal that started the hold, which says what to do, such as `z travel 3.20 mm over max, zero lower`; `""` with no hold, or a hold that no refusal started |
 | `drained` | `boolean` | every frame is acknowledged; the machine may still be cutting |
 | `done` | `boolean` | the job is cut: `drained`, and the controller at rest in the job with an empty buffer. It stays open until [`close()`](#sessionclose). |
 
@@ -101,7 +102,7 @@ type Hold = "place" | "tool" | "paused" | "refused" | "silent" | "release"
 | Hold | Starts when | Leave by |
 |---|---|---|
 | `place` | the job's headers are taken; the controller is in `PLACE` | `place set`, then `place ok` ([commands.md](../commands.md)); the session sees `BUFFERING` |
-| `tool` | a layer needs another tool (`Nack.TOOL_CHANGE`) | mount and zero once the controller is in `TOOL_WAIT`, then [`resume()`](#sessionresume) from the resume point |
+| `tool` | a layer isn't ready (`Nack.TOOL_CHANGE`): another tool, a Z not zeroed, or heights outside Z's range from the zero; `holdText` says which | do what `holdText` says once the controller is in `TOOL_WAIT` or `PAUSED`, then [`resume()`](#sessionresume) from the resume point |
 | `paused` | `Nack.PAUSED`, a [`pause()`](#sessionpause), or the status shows `PAUSED` | `resume()` |
 | `refused` | a resume's layer header didn't name the resume point (`Nack.NO_RESUME`) | `resume()` to retry |
 | `silent` | no replies for 3 s | nothing: the session resends by itself, and turns to `paused` if the status shows it |

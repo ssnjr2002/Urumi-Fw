@@ -5,10 +5,10 @@ records the host sends, the replies the controller sends back, and how the
 two share one serial stream with the text commands of
 [commands.md](commands.md).
 
-**Checked against `4bd53c1`.** To see what may have drifted since:
+**Checked against `4598f63`.** To see what may have drifted since:
 
 ```bash
-git diff 4bd53c1 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
+git diff 4598f63 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
 ```
 
 The controller's side is `src/rp2350/core0/usb_protocol.h`; the host's,
@@ -140,7 +140,7 @@ place of the text, is retired and never sent.
 | `NACK_BUSY` | `0x0B` | no | a step or sequence holds the machine, or a jog the ring: `get busy`; resend later; a node-flash read while pages move | `JOB_HDR`, `CJOG`, `NODEFLASH_READ` |
 | `NACK_TOOL_LIST` | `0x0C` | yes | a tool preflight already declared, or one it never declared | `TOOL_HDR` |
 | `NACK_TOOL_UNKNOWN` | `0x0D` | yes | a tool id the config doesn't have | `TOOL_HDR`, `LAYER_HDR` |
-| `NACK_TOOL_CHANGE` | `0x0F` | no | the job holds for a tool change; the header was not taken, and the job resumes at its layer once the tool is ready | the job stream |
+| `NACK_TOOL_CHANGE` | `0x0F` | no | the job holds for a tool change; the header was not taken, and the job resumes at its layer once the tool is ready. The text says why and what to do, such as `head 0 z not zeroed, wzero z` ([jobs](../system/jobs.md) §3) | the job stream |
 | `NACK_TOOL_UNAVAILABLE` | `0x10` | yes | the head, its A, its nodes or the tool's power node can't run the tool, or the laser's node is down or excluded | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR` |
 | `NACK_OUT_OF_RANGE` | `0x11` | yes | outside the travel: no origin fits, past the work area or soft range, or the mesh takes Z out | `TOOL_HDR`, `BEZIER`, `CJOG` |
 | `NACK_NOT_HOMED` | `0x12` | yes | an axis it needs isn't homed, or a head's Z or A has no origin | `JOB_HDR`, `TOOL_HDR`, `CJOG` |
@@ -247,7 +247,7 @@ Starts a layer, held until its `TOOL_HDR`; or, in a paused job or one waiting in
 | `NACK_TOOL_UNKNOWN` | resuming, the current tool is no longer in the config |
 | `NACK_TOOL_UNAVAILABLE` | the head doesn't exist, or has no A for the tool |
 | `NACK_AXIS_UNAVAILABLE` | at rest, the head won't select: `head 1 not selected: <why>`, the why as `select` answers it |
-| `NACK_TOOL_CHANGE` | the layer's tool is not mounted and zeroed on its head; the job holds for a change and the header is not taken. In `TOOL_WAIT`, the tool is still not ready |
+| `NACK_TOOL_CHANGE` | the layer's tool is not mounted and zeroed on its head, or its travel or cut height leaves Z's range from that zero (the mesh under its box included); the job holds for a change and the header is not taken. In `TOOL_WAIT`, the tool is still not ready |
 | `NACK_BAD_STATE` | the job can't hold for a tool change |
 
 `0xA2`, an older `LAYER_HDR` with a plunge scale in place of `p`, is retired
@@ -279,7 +279,7 @@ How the planner checks and runs a piece is in
 | --- | --- |
 | `NACK_PAUSED` | a pause is under way |
 | `NACK_ORDER` | no layer open, a layer held, or in preflight |
-| `NACK_OUT_OF_RANGE` | a control point outside the work area or the soft range, or the bed mesh would take Z out of its range |
+| `NACK_OUT_OF_RANGE` | a control point outside the work area or the soft range, or a move the record makes would leave a range: the text names it and how far, such as `z lift 3.20 mm over max` ([jobs](../system/jobs.md) §1) |
 | `NACK_NO_CONFIG` | the planner lacks limits or a feed |
 | `NACK_BAD_STATE` | no head selected, or the planner refuses it for state |
 | `NACK_BAD_CURVE` | the curve fails its checks or breaks its contour's framing |

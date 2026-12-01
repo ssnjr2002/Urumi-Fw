@@ -1,9 +1,9 @@
 # Jobs
 
-**Checked against `a85d79b`.** To see what may have changed since:
+**Checked against `4598f63`.** To see what may have changed since:
 
 ```bash
-git diff a85d79b -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
+git diff 4598f63 -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
 ```
 
 Commands, replies and code names are written as the
@@ -146,13 +146,25 @@ the controller checks again against where it actually went:
 
 * **At each layer**, the tool header comes again, and its box is checked
   against the placed position. If it doesn't fit, the layer is refused, but
-  the job stays open.
+  the job stays open. The layer's heights are checked too, against the
+  head's Z zero (§3, Is the tool ready?).
 * **At each curve**, the controller checks every point, and the moves around
   it (the lift, the travel, the plunge), against the soft limits and the bed
   mesh. A curve that fails is refused with `NACK_OUT_OF_RANGE` and never
   reaches the motors. The job runs what it already has, then stops and
   waits. This isn't an alarm: nothing actually went out of range, the
   controller just refused to start.
+
+The curve's refusal names the move that failed and how far out it went:
+
+| Move | Text |
+| --- | --- |
+| the lift to travel height | `z lift 3.20 mm over max` |
+| the plunge to cut height | `z plunge 1.50 mm under min` |
+| the travel, with the mesh under it | `z travel 0.80 mm over max` |
+| the curve, with the mesh under it | `z mesh 0.80 mm over max` |
+| A's turn for the curve, on a cabled head | `a axis past cable limit 360.0` |
+| A's turn on the travel, swinging a blade's tip | `a axis turn takes blade tip past x` |
 
 | Frame | Possible refusals |
 | --- | --- |
@@ -295,7 +307,7 @@ allows is one; a tool that needs an A axis on a head without one is another.
 
 ### Is the tool ready?
 
-Before the layer can start, the controller checks two things about the
+Before the layer can start, the controller checks three things about the
 head:
 
 * **Is the right tool mounted?** The controller keeps track of which tool is
@@ -303,9 +315,17 @@ head:
 * **Has the head's Z been zeroed since that tool went on?** All the heights
   in a job are measured from the head's zero, so a tool that hasn't been
   zeroed would cut at the wrong depth.
+* **Do the layer's heights fit Z's range from that zero?** The travel
+  height and the cut height (§4, Heights), each with the bed mesh's
+  lowest and highest point under the layer's box, must stay inside Z's
+  soft range. A head zeroed with the tip high up leaves no room to lift
+  above the material, and this check finds it before any curve is sent.
+  A layer resumed by its header alone is checked against the box its tool
+  header gave.
 
-If both hold, and the layer is on the head already selected, the layer
-opens and its curves can follow.
+If all three hold, and the layer is on the head already selected, the layer
+opens and its curves can follow. The heights are checked once the head is
+selected, since its zero and its Z range are what count.
 
 If the layer is on a different head, the controller has to switch heads.
 That means remapping which motors respond to which axis, which is done by
@@ -319,7 +339,18 @@ the job ends.
 ### Tool change
 
 When the tool isn't ready, the controller refuses the tool header with
-`NACK_TOOL_CHANGE`. The refusal is deliberate: it means "not yet". The
+`NACK_TOOL_CHANGE`. The refusal is deliberate: it means "not yet". Its text
+says why, and what the operator does about it:
+
+| Why | Text |
+| --- | --- |
+| the tool isn't on the head | `tool 2 not on head 0, mount it` |
+| the head's Z isn't zeroed | `head 0 z not zeroed, wzero z` |
+| the layer is on another head, and the machine isn't at rest | `head 1 waits for the bus to rest` |
+| the travel height is above Z's range | `z travel 3.20 mm over max, zero lower` |
+| the cut height is below Z's range | `z cut 1.50 mm under min, zero higher` |
+
+The
 layer header it was waiting on is dropped, and the layer becomes the job's
 **resume point**, as for a pause (§5): the layer and its first record, to
 be cut on the tool and head the change is for. Whoever sends the job next,
@@ -353,7 +384,10 @@ parks every Z, then waits: the tool stays on, A doesn't turn, and the head
 doesn't go to `mount`.
 
 (If the tool turns out to be ready by the time the sequence starts, it
-skips all that and goes straight to `PAUSED`.)
+skips all that and goes straight to `PAUSED`. A layer refused only for its
+heights always lands there: the tool is on and zeroed. The operator clears
+and sets Z's zero again in `PAUSED` (`wclear z`, a jog, `wzero z`), and the
+resume header is checked again.)
 
 Then the job waits in `TOOL_WAIT`. The operator swaps the tool, tells the
 controller with `mount`, and zeroes Z. They can jog and use `goto` while
@@ -370,10 +404,11 @@ with `NACK_NO_RESUME`, and the job stays paused. If the tool isn't ready, it
 gets `NACK_TOOL_CHANGE` again and the job keeps waiting. Anything else,
 a tool header included, gets `NACK_TOOL_CHANGE`.
 
-The code: `takeLayer()`, `layerTool()` and `acceptLayer()` in
-`data_plane.cpp`; `layerResolve()` in `ops/layer.cpp`;
+The code: `takeLayer()`, `layerZFits()`, `layerTool()` and `acceptLayer()`
+in `data_plane.cpp`; `layerResolve()` in `ops/layer.cpp`;
 `controller/seq/toolchange.cpp`; `plannerHoldForTool()`,
-`plannerToolResume()` and `plannerResumePoint()` in `planner/queue.cpp`.
+`plannerToolResume()`, `plannerResumePoint()` and `plannerLayerHeights()`
+in `planner/queue.cpp`; `meshOffsetRange()` in `ops/mesh.cpp`.
 
 ## 4. Records into motion
 
@@ -659,9 +694,12 @@ status requests, so it can see when the controller is ready again.
 | `place` | preflight accepted; the operator is placing | the status shows `BUFFERING`, after `place ok` |
 | `paused` | the controller refused a record with `NACK_PAUSED`, or the host itself paused, or the status shows `PAUSED` | the host calls `resume()`: the session restarts the stream at the resume point the status reports |
 | `refused` | a resume header didn't match the resume point (`NACK_NO_RESUME`) | as `paused` |
-| `tool` | `NACK_TOOL_CHANGE` | once the controller is in `TOOL_WAIT` (or `PAUSED`), the host calls `resume()`: as `paused`, from the resume point |
+| `tool` | `NACK_TOOL_CHANGE`, whose text says what the operator does | once the controller is in `TOOL_WAIT` (or `PAUSED`), the host calls `resume()`: as `paused`, from the resume point |
 | `release` | manual mode: the next layer waits for the host | the host calls `release()` |
 | `silent` | no reply for 3 seconds | the session resends straight away; if the status shows `PAUSED` (the controller lost the host meanwhile) it holds `paused` instead |
+
+A hold started by a refusal keeps its text (`holdText`), so the host can
+show the operator why the job waits.
 
 A hold's `resume()` restarts the stream behind a fresh seq; if the
 controller lost the host during the hold (the status's host-lost flag),
