@@ -104,13 +104,18 @@ bool framesSetWork(uint8_t k, float v);
 void framesClearWork(void);
 // XY back to the config's `work` block alone.
 void framesResetWorkXY(void);
-// Counts framesResetWorkXY calls: a value kept beside the work XY is stale
+// One of X or Y back to the config's `work` block.
+void framesResetWorkAxis(uint8_t k);
+// Counts work XY resets: a value kept beside the work XY is stale
 // once this has moved.
 uint32_t framesWorkXYResets(void);
 // Clear head h's work Z for a new tool: 0 and unset until the next Z zero
 // (framesSetWork). framesWorkZSet reports it.
 void framesUnsetWorkZ(uint8_t h);
 bool framesWorkZSet(uint8_t h);
+// Slot k's work offset was set (a zero, `wset`, placement) since its last
+// reset. Z is the Z head's.
+bool framesWorkSet(uint8_t k);
 
 // A work-coordinate XY target to the anchor's machine coordinates. Returns
 // nullptr, or "no_head".

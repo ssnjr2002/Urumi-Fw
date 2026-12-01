@@ -15,6 +15,7 @@
 static uint8_t selected = FRAMES_NONE;
 static float   workX = 0, workY = 0, workZ[CFG_MAX_HEADS] = {0};
 static bool    zSet[CFG_MAX_HEADS];   // false until a Z zero, and again on a tool change
+static bool    xySet[2];              // false until set, and again on a reset
 static bool    dotOn;
 static float   dotLo[2], dotHi[2];
 
@@ -31,10 +32,18 @@ void framesClearWork(void) {
 
 static uint32_t xyResets;
 
-void framesResetWorkXY(void) {
-    if (!machineCfgValid()) return;
-    configWorkOrigin(machineCfg(), &workX, &workY);
+void framesResetWorkAxis(uint8_t k) {
+    if (!machineCfgValid() || k > SLOT_Y) return;
+    float o[2];
+    configWorkOrigin(machineCfg(), &o[0], &o[1]);
+    (k == SLOT_X ? workX : workY) = o[k];
+    xySet[k] = false;
     xyResets++;
+}
+
+void framesResetWorkXY(void) {
+    framesResetWorkAxis(SLOT_X);
+    framesResetWorkAxis(SLOT_Y);
 }
 
 uint32_t framesWorkXYResets(void) { return xyResets; }
@@ -46,6 +55,11 @@ void framesUnsetWorkZ(uint8_t h) {
 }
 
 bool framesWorkZSet(uint8_t h) { return h < CFG_MAX_HEADS && zSet[h]; }
+
+bool framesWorkSet(uint8_t k) {
+    if (k <= SLOT_Y) return xySet[k];
+    return k == SLOT_Z && framesWorkZSet(framesZHead());
+}
 
 void framesReset(void) {
     selected = FRAMES_NONE;
@@ -222,8 +236,8 @@ float framesWork(uint8_t k) {
 }
 
 bool framesSetWork(uint8_t k, float v) {
-    if (k == SLOT_X) { workX = v; return true; }
-    if (k == SLOT_Y) { workY = v; return true; }
+    if (k == SLOT_X) { workX = v; xySet[k] = true; return true; }
+    if (k == SLOT_Y) { workY = v; xySet[k] = true; return true; }
     const uint8_t h = framesZHead();
     if (k != SLOT_Z || h == FRAMES_NONE) return false;
     workZ[h] = v;

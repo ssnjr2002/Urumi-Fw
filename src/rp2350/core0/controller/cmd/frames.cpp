@@ -1,12 +1,14 @@
 // frames.cpp — `select` and the work offset commands
 // (docs/plans/coordinate-system.md). All from IDLE, PAUSED or ALARM;
-// `select` and `wzero` also from JOB.TOOL_WAIT.
+// `select`, `wzero` and `wclear` also from JOB.TOOL_WAIT.
 //
 //   select <head>|anchor     the controlled point; a head binds its Z and A
 //   wzero [x] [y] [z|z_switch]  work offset = the selected tip here (bare: all);
-//                            Z with the tip on the bed, or on its switch
+//                            Z with the tip on the bed, or on its switch;
+//                            refused on an axis already set
 //   wset <axis> <v> …        work offset in machine units
-//   wclear                   work offset XY back to the work area's min corner
+//   wclear [x] [y] [z]       XY back to the work area's min corner, Z (the
+//                            selected head's) unset (bare: all)
 //   mesh on|off              the bed mesh, from the next ring start
 
 #include <Arduino.h>
@@ -94,6 +96,10 @@ bool cmdWzero(const char* args) {
     if (xyHeld() && (want[SLOT_X] || want[SLOT_Y])) { Serial.println("err bad_state"); return true; }
 
     // Check every axis before setting any.
+    for (uint8_t k = 0; k < 3; k++)
+        if (want[k] && framesWorkSet(k)) {
+            Serial.printf("err zero_already_set %c\n", "xyz"[k]); return true;
+        }
     float switchZ = 0;
     if (onSwitch) {
         const uint8_t h = framesZHead();
@@ -151,9 +157,25 @@ bool cmdWset(const char* args) {
 }
 
 bool cmdWclear(const char* args) {
-    if (*args != '\0') { Serial.println("err usage"); return true; }
-    if (xyHeld()) { Serial.println("err bad_state"); return true; }
-    framesClearWork();
+    bool want[3] = { false, false, false };
+    if (*args == '\0') {
+        want[SLOT_X] = want[SLOT_Y] = true;
+        want[SLOT_Z] = framesZHead() != FRAMES_NONE;
+    }
+    for (const char* p = args; *p; ) {
+        size_t len;
+        const char* w = word(&p, &len);
+        if (len == 0) break;
+        const uint8_t k = axisSlot(w, len);
+        if (k == SLOT_NONE) { Serial.println("err usage"); return true; }
+        want[k] = true;
+    }
+    if (xyHeld() && (want[SLOT_X] || want[SLOT_Y])) { Serial.println("err bad_state"); return true; }
+    const uint8_t h = framesZHead();
+    if (want[SLOT_Z] && h == FRAMES_NONE) { Serial.println("err no_head"); return true; }
+    for (uint8_t k = 0; k < 2; k++)
+        if (want[k]) framesResetWorkAxis(k);
+    if (want[SLOT_Z]) framesUnsetWorkZ(h);
     Serial.println("ok");
     return true;
 }

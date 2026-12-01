@@ -88,7 +88,7 @@ static const Cmd kControllerCommands[] = {
     { "select",       cmdSelect,      K_WRITE | K_IN_TOOL },
     { "wzero",        cmdWzero,       K_WRITE | K_IN_TOOL },
     { "wset",         cmdWset,        K_WRITE },
-    { "wclear",       cmdWclear,      K_WRITE },
+    { "wclear",       cmdWclear,      K_WRITE | K_IN_TOOL },
     { "mesh",         cmdMesh,        K_WRITE },
     { "mount",        cmdMount,       K_SEQUENCE | K_IN_TOOL },
     { "unmount",      cmdUnmount,     K_SEQUENCE | K_IN_TOOL },
