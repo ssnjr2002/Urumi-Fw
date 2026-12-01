@@ -107,12 +107,15 @@ void node_set_enabled(bool on) {
     }
 }
 
-// Disengage, as CMD_ENGAGE with SLOT_NONE. The laser is a crosshair and stays
-// as commanded.
+// Disengage, as CMD_ENGAGE with SLOT_NONE, and turn the laser off: it shows the
+// anchor selected, and a made-safe node has no selection.
 void node_release(void) {
     slot        = SLOT_NONE;
     stepBitMask = 0;
     dirBitMask  = 0;
+#ifdef NODE_HAS_LASER
+    digitalWrite(HAL_LASER_PIN, LOW);
+#endif
 }
 
 // The stream works in the RX ISR; loop context finishes legs and publishes the
