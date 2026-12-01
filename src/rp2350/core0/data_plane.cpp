@@ -41,6 +41,7 @@
 #include "controller/seq/toolchange.h"
 #include "controller/seq/place.h"
 #include "planner/queue.h"
+#include "host_watch.h"
 #include <planner/bezier.h>
 
 // ─── Receiver dispatch ────────────────────────────────────────────────────────
@@ -120,6 +121,8 @@ static void vsendNack(uint8_t reason, const char* fmt, va_list ap) {
     Serial.write(frame, 4 + len);
 }
 
+static void reattach();
+
 static void sendNack(uint8_t reason, const char* fmt = nullptr, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -172,6 +175,14 @@ static void feedPacket(uint8_t b) {
     // than surfacing an error.
     if (abortRequested || (machineContext == CTX_JOB && jobReason == JOB_ABORTING)) {
         sendNack(MSEG_NACK_ABORTING);
+        return;
+    }
+
+    // A lost host's job takes nothing until its own JOB_HDR reattaches it.
+    if (const char* why = hostWatchRefusal()) {
+        if (pktBuf[0] != JOB_HDR_MAGIC) { sendNack(MSEG_NACK_CONN_LOST, "%s", why); return; }
+        if (pktBuf[BEZIER_SEQ_OFFSET] != expectedSeq) { flushAck(); return; }
+        reattach();
         return;
     }
 
@@ -254,6 +265,22 @@ static void plannerNack(PlannerQueueResult r, bool contour) {
     }
 }
 
+static uint32_t hdrId() {
+    return (uint32_t)pktBuf[3] | (uint32_t)pktBuf[4] << 8 | (uint32_t)pktBuf[5] << 16 | (uint32_t)pktBuf[6] << 24;
+}
+
+// The open job's JOB_HDR again, after the host was lost: a CONN_LOST job lands
+// PAUSED for the host to resume; a latch in PLACE or TOOL_WAIT keeps its reason.
+// Nothing of the opening runs.
+static void reattach() {
+    const uint32_t id = hdrId();
+    if (id != jobId) { sendNack(MSEG_NACK_JOB_MISMATCH, "%08lx", (unsigned long)id); return; }
+    plannerJobSwap(JOB_CONN_LOST, JOB_PAUSED);
+    hostWatchReattached();
+    expectedSeq++;
+    markAck();
+}
+
 static void acceptJobHdr() {
     if (machineView() != STATE_IDLE) { sendNack(MSEG_NACK_BAD_STATE, "not idle"); return; }
     if (!machineCfgValid()) { sendNack(MSEG_NACK_NO_CONFIG, "unconfigured"); return; }
@@ -290,7 +317,7 @@ static void acceptJobHdr() {
             else                 sendNack(MSEG_NACK_BAD_STATE, "planner");
             return;
     }
-    jobId = (uint32_t)pktBuf[3] | (uint32_t)pktBuf[4] << 8 | (uint32_t)pktBuf[5] << 16 | (uint32_t)pktBuf[6] << 24;
+    jobId = hdrId();
     preCount = count;
     preSeen = 0;
     preX = preY = { -INFINITY, INFINITY };

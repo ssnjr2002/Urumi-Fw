@@ -290,3 +290,9 @@
 // whose head won't select (`head 1 not selected: node 5 timeout`), or a jog on
 // an axis with no mapped node.
 #define MSEG_NACK_AXIS_UNAVAILABLE 0x18
+// A record while the host is lost: in JOB.CONN_LOST, or after the port closed
+// mid-job. Only the job's own JOB_HDR is taken; the text says why and to
+// reattach.
+#define MSEG_NACK_CONN_LOST    0x19
+// A reattaching JOB_HDR whose id isn't the open job's. The text gives the id.
+#define MSEG_NACK_JOB_MISMATCH 0x1A

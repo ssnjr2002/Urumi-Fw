@@ -85,7 +85,7 @@ static bool __time_critical_func(bufferDone)() {
 }
 
 // A pause at rest: keep where the job stopped (jobResume), drop the ring and
-// stay in JOB.HOLDING; Core 0 lifts and lands PAUSED (FACT_HELD). The host
+// stay in JOB.HOLDING; Core 0 lifts and lands PAUSED, or CONN_LOST (FACT_HELD). The host
 // resends from there. A dry ring resumes at the end of the last curve cut,
 // else at the next record. Under the lock.
 static void __time_critical_func(landHeld)() {
@@ -100,7 +100,6 @@ static void __time_critical_func(landHeld)() {
     } else if (jobExec.known && jobExec.sEnd >= 0) {
         jobResume = {true, jobExec.layer, jobExec.record, jobExec.sEnd};
     }
-    pauseReason = pauseRequested ? PAUSE_OPERATOR : PAUSE_HOST;
     const Pos at = plannerExec.position();
     plannerRing.reset(at);
     plannerExec.reset(at);
@@ -130,7 +129,7 @@ static bool __time_critical_func(enter)() {
             plannerRing.count() > 0) {
             plannerActive = true;
             ok = true;
-        } else if (why == JOB_BUFFERING && (pauseRequested || hostLost)) {
+        } else if (why == JOB_BUFFERING && pauseRequested) {
             landHeld();
         } else if (why == JOB_BUFFERING && bufferDone()) {
             plannerActive = true;

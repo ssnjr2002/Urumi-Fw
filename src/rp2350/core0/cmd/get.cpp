@@ -274,12 +274,10 @@ const Key kKeys[] = {
         if (!(s.faults & F_CONFIG)) return KEY_NA;
         snprintf(o, n, "%s", machineCfgBlockName()); return KEY_OK; } },
     // The active config holds edits `save` has not stored.
-    // The host watch (docs/plans/host-watch.md): 1 heard, 0 lost (a job only);
-    // why the job last paused (0 operator, 1 host lost); DTR falls since
-    // power-on.
+    // The host watch (docs/plans/conn-lost.md): 1 heard, 0 lost (a job only);
+    // DTR falls since power-on.
     { "host",      [](const Snap& s, char* o, size_t n) {
-        return s.ctx == CTX_JOB ? fmtU(o, n, hostLost ? 0 : 1) : KEY_NA; } },
-    { "pausereason", [](const Snap&, char* o, size_t n) { return fmtU(o, n, pauseReason); } },
+        return s.ctx == CTX_JOB ? fmtU(o, n, hostWatchLost() ? 0 : 1) : KEY_NA; } },
     // The open job's id: the host's hash of it (docs/plans/host-watch.md).
     { "jobid",     [](const Snap& s, char* o, size_t n) {
         if (s.ctx != CTX_JOB) return KEY_NA;

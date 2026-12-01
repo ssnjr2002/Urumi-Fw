@@ -3,24 +3,33 @@
 #include <Arduino.h>
 #include "host_watch.h"
 #include "../ipc/shared_state.h"
+#include "planner/queue.h"
 
-static bool     sampled   = false;
-static bool     dtrWas    = false;
-static uint32_t dtrDrops  = 0;
-static uint32_t heardMs   = 0;
-static bool     armedWas  = false;
-static uint32_t armedMs   = 0;
-// A DTR fall closed the port, so whoever speaks next is a new session, which
-// hasn't the stream: the loss stands until the job pauses or ends.
-static bool     dtrHeld   = false;
+static const char kPortClosed[] = "port closed, reattach with JOB_HDR";
+static const char kTimeout[]    = "host beat timeout, reattach with JOB_HDR";
 
-// Heard now: still lost on DTR (down, or a fall held) until the next tick, so a
-// `get host` in the same pass reads the host that asked. Only a silence clears:
-// with DTR up throughout, the port stayed open and the speaker is the session
-// that went quiet.
+static bool        sampled  = false;
+static bool        dtrWas   = false;
+static uint32_t    dtrDrops = 0;
+static uint32_t    heardMs  = 0;
+static bool        armedWas = false;
+static uint32_t    armedMs  = 0;
+static bool        dtrHeld  = false;   // DTR fell in this job, not reattached
+static bool        lost     = false;
+static const char* lostWhy  = nullptr; // set once the job is held or latched
+
+// Heard now ends a silence in the same pass, so a `get host` reads the host that
+// asked. A DTR loss stands: the speaker is a new session.
 void hostWatchHeard(void) {
     heardMs = millis();
-    if (dtrWas && !dtrHeld) hostLost = false;
+    if (!dtrHeld) lost = false;
+}
+
+// The reasons a lost host holds: the job has a resume point to come back to.
+// BUFFERING before the first layer has none, and nothing to cut.
+static bool resumable(uint8_t why) {
+    return why == JOB_RUNNING || why == JOB_DWELL || why == JOB_HOLDING ||
+           why == JOB_PAUSED || (why == JOB_BUFFERING && plannerLayerOpened());
 }
 
 void hostWatchTick(void) {
@@ -35,10 +44,44 @@ void hostWatchTick(void) {
     const bool armed = machineContext == CTX_JOB;
     if (armed && !armedWas) armedMs = now;
     armedWas = armed;
-    if (!armed || jobReason == JOB_PAUSED) dtrHeld = false;
-    else if (!dtr)                         dtrHeld = true;
+    if (!armed) {
+        dtrHeld = lost = false;
+        lostWhy = nullptr;
+        connLost = false;
+        return;
+    }
+    if (!dtr) dtrHeld = true;
     const uint32_t quiet = now - heardMs < now - armedMs ? now - heardMs : now - armedMs;
-    hostLost = armed && (dtrHeld || !dtr || quiet > HOST_TIMEOUT_MS);
+    const bool silent = quiet > HOST_TIMEOUT_MS;
+    lost = dtrHeld || silent;
+    if (dtrHeld && !lostWhy) lostWhy = kPortClosed;
+
+    const uint8_t why = jobReason;
+    if (!lost || !resumable(why)) return;
+    if (!lostWhy) lostWhy = kTimeout;
+    if (why == JOB_PAUSED) {
+        plannerJobSwap(JOB_PAUSED, JOB_CONN_LOST);
+    } else {
+        connLost = true;
+        __dmb();
+        // A hold already under way lands CONN_LOST; a late block's hold buffers
+        // again, and is held from there.
+        if (why != JOB_HOLDING) pauseRequested = true;
+    }
+}
+
+bool hostWatchLost(void) { return lost; }
+
+const char* hostWatchRefusal(void) {
+    if (machineContext != CTX_JOB) return nullptr;
+    return jobReason == JOB_CONN_LOST || dtrHeld ? lostWhy : nullptr;
+}
+
+void hostWatchReattached(void) {
+    dtrHeld = lost = false;
+    lostWhy = nullptr;
+    connLost = false;
+    heardMs = millis();
 }
 
 uint32_t hostWatchDtrDrops(void) { return dtrDrops; }

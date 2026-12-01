@@ -29,8 +29,7 @@ volatile uint16_t nodeEnabled   = 0;              // none energised until a node
 
 // Inter-core request flags
 volatile bool    pauseRequested = false;
-volatile bool    hostLost       = false;
-volatile uint8_t pauseReason    = PAUSE_OPERATOR;
+volatile bool    connLost       = false;
 volatile bool    abortRequested = false;
 volatile bool    toolChangePending = false;
 volatile uint8_t ringOwner      = RING_JOB;

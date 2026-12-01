@@ -304,10 +304,13 @@ static float travelSpeed() {
 void plannerEndContour() { inContour = false; }
 
 static bool paused() { return machineContext == CTX_JOB && jobReason == JOB_PAUSED; }
+// Paused, or held for a lost host: a resume point to report. A CONN_LOST job's
+// records are refused before they get here (data_plane.cpp).
+static bool held() { return paused() || (machineContext == CTX_JOB && jobReason == JOB_CONN_LOST); }
 
 bool plannerResumePoint(uint16_t* layer, uint32_t* record) {
     const uint32_t s = spin_lock_blocking(plannerLock);
-    const bool ok = paused();
+    const bool ok = held();
     if (ok) {
         // An empty ring at the pause: the job goes on at the next record.
         *layer  = jobResume.known ? jobResume.layer  : curLayer;
@@ -323,8 +326,8 @@ bool plannerExecPoint(uint16_t* layer, uint32_t* record, uint8_t* ctx) {
     const bool ok = *ctx == CTX_JOB;
     if (ok) {
         const planner::Block* b = plannerRing.oldest();
-        if (paused() && jobResume.known) { *layer = jobResume.layer; *record = jobResume.record; }
-        else if (paused())  { *layer = curLayer;      *record = nextRecord; }
+        if (held() && jobResume.known) { *layer = jobResume.layer; *record = jobResume.record; }
+        else if (held())  { *layer = curLayer;      *record = nextRecord; }
         else if (jobExec.known) { *layer = jobExec.layer; *record = jobExec.record; }
         else if (b)        { *layer = b->layer;      *record = b->record; }
         else               { *layer = curLayer;      *record = nextRecord; }
@@ -801,7 +804,8 @@ bool plannerLandPaused() {
     if (ok) {
         pauseRequested = false;
         __dmb();
-        jobReason = JOB_PAUSED;
+        jobReason = connLost ? JOB_CONN_LOST : JOB_PAUSED;
+        connLost = false;
     }
     spin_unlock(plannerLock, s);
     return ok;
