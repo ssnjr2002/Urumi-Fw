@@ -4,10 +4,10 @@ Every text command the controller answers: every row of its command tables
 (`kCommands` and `kControllerCommands` in
 `src/rp2350/core0/control_plane.cpp`), and every key `get` reads.
 
-**Checked against `726714d`.** To see what may have drifted since:
+**Checked against `baa25da`.** To see what may have drifted since:
 
 ```bash
-git diff 726714d -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
+git diff baa25da -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
 ```
 
 Strings are written as the [notation](../README.md#notation) says. Binary
@@ -82,6 +82,7 @@ explains a reason again only where it means something narrower there.
 | `busy` | something running is in the way, or a fixed table is full (queued jogs, legs) |
 | `bad_state` | the machine's state doesn't admit it now |
 | `unconfigured` | no valid config |
+| `host_lost` | the job's session is closed: only reads, `cancel` and kind `any` run until its `JOB_HDR` reattaches ([jobs](../system/jobs.md) §6) |
 | `estop` | the e-stop is latched |
 | `degraded` | the BUS fault: a node is down; `bus_include` or `bus_exclude` it |
 | `unmapped` | the slot map is unmet |
@@ -116,7 +117,7 @@ are described in [system/controller.md](../system/controller.md#admission).
 | --- | --- |
 | `any` | always |
 | `read` | always |
-| `write` | nothing running, any e-stop swept, and no context open or a job paused (`PAUSED`, not `CONN_LOST`) |
+| `write` | nothing running, any e-stop swept, and no context open or a job paused |
 | `step` | nothing running, no e-stop latched, no job |
 | `sequence` | nothing running, no e-stop latched, no context open, and no fault but a held limit latch |
 | `context` | no e-stop latched |
@@ -212,8 +213,8 @@ n (or head n, for `unlocked`), whether mapped or not.
 | `enabled` | mask: nodes energised | |
 | `homed` | mask: nodes holding an origin | |
 | `faults` | the fault mask, as `STATUS_RSP` (e.g. `0x0004`) | |
-| `job` | 0 BUFFERING, 1 RUNNING, 2 HOLDING, 3 PAUSED, 4 ABORTING, 5 TOOL_CHANGE, 6 TOOL_WAIT, 7 DWELL, 8 PREFLIGHT, 9 PLACE, 10 CONN_LOST | not in a job |
-| `resume_layer` | the layer a paused or `CONN_LOST` job resumes at | no resume point |
+| `job` | 0 BUFFERING, 1 RUNNING, 2 HOLDING, 3 PAUSED, 4 ABORTING, 5 TOOL_CHANGE, 6 TOOL_WAIT, 7 DWELL, 8 PREFLIGHT, 9 PLACE | not in a job |
+| `resume_layer` | the layer a paused job resumes at | no resume point |
 | `resume_record` | the record within it | no resume point |
 | `liftreason` | the latest lift's reasons, comma-separated: `end`, `corner`, `duty`, `deadline`, `unwind`, `pause`, `abort` (`dry` reserved) | not JOB, or before the first lift |
 | `liftcount` | lifts begun since the job opened | not JOB |
@@ -225,7 +226,7 @@ n (or head n, for `unlocked`), whether mapped or not.
 | `seq` | the running sequence, else the one a SEQUENCE, HOMING or PROBE fault ended: 1 LEG, 2 TRAVERSE, 3 HOME, 4 RECOVERY, 5 GOTO, 6 TOOL_CHANGE, 7 PLACE | none |
 | `seqfail` | what refused a sequence after its `ok`, one token (e.g. `soft_limit`) | no SEQUENCE fault |
 | `cfgerr` | why the boot config was refused: `absent`, `fs`, `file`, or a decode error | no CONFIG fault |
-| `host` | 1 heard, 0 lost: nothing from the host for 5 s, until it is heard again; or DTR fell (the port closed), until the job's `JOB_HDR` reattaches it or the job ends, even if a host reopens the port ([jobs](../system/jobs.md) §6) | not in a job |
+| `host` | 1 heard, 0 lost: the job's session is closed, by DTR falling (the port closed) or 5 s of silence while the job waits on records, until the job's `JOB_HDR` reattaches it or the job ends; a reopened port alone changes nothing. As `STATUS_RSP`'s `host lost` flag ([jobs](../system/jobs.md) §6) | not in a job |
 | `jobid` | the open job's id from its `JOB_HDR`, 8 hex digits | not in a job |
 | `dtrdrops` | DTR falls since power-on: the host closed the port or the cable was pulled | |
 | `cfgdirty` | 1 while the active config holds edits `save` hasn't stored | |
@@ -1358,7 +1359,7 @@ cancel
 Ends the job: its queue dropped, a powered tool switched off, IDLE.
 
 **Replies:** `ok`, `err bad_state`
-**Runs:** `context`; a job at rest: paused, `CONN_LOST`, buffering, in preflight, being
+**Runs:** `context`, also while the job's session is closed; a job at rest: paused, buffering, in preflight, being
 placed and not moving, or waiting for a tool with nothing queued
 
 ### feed

@@ -1,9 +1,9 @@
 # Jobs
 
-**Checked against `726714d`.** To see what may have changed since:
+**Checked against `baa25da`.** To see what may have changed since:
 
 ```bash
-git diff 726714d -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
+git diff baa25da -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
 ```
 
 Commands, replies and code names are written as the
@@ -472,7 +472,7 @@ whenever the queue runs dry while cutting. When the queue runs dry, the
 machine stops where the records ran out, and stays there, tool down and
 still on, until more arrive. It doesn't lift: lifting and plunging again
 would leave a mark in the cut. A lost host is another matter (§6): the job
-holds at once, queue or not.
+pauses at once, queue or not.
 
 ### Pause
 
@@ -550,42 +550,39 @@ the abort happened are turned away, rather than slipping in after the brake.
   brake, lift, idle.
 * **An e-stop** ends the job at once. Core 1 drops the queue and the
   machine stops without lifting, since an e-stop means nothing should move.
-* **If the host goes away,** the job holds at once in `CONN_LOST`. While a
-  job is open the controller counts the host lost when DTR drops (the port
-  is closed, the tab closed, or the cable pulled) or nothing has arrived
-  from it for 5 s (`HOST_TIMEOUT_MS`, against the host's 100 ms poll),
-  which catches a host that hangs with the port open.
-  * **Holding.** A job buffering past its first layer header, running,
-    dwelling or holding brakes as a pause does, records its resume point,
-    lifts and switches the tool off, and lands `CONN_LOST`, mid-cut if need
-    be. A job already `PAUSED` changes reason to `CONN_LOST` in place.
-    `CONN_LOST` is `PAUSED` in everything but how it's left: the machine is
-    at rest, the queue dropped, and `get resume_layer resume_record` report
-    the resume point.
-  * **Leaving it.** Only by `cancel` or ABORT, or by reattaching: after a
-    `SEQRESET`, the host sends the job's `JOB_HDR` again. A matching job id
-    is ACKed and the job becomes `PAUSED`, for the host to resume as after
-    any pause; nothing of the opening runs again. Any other id is refused
-    with `NACK_JOB_MISMATCH`. Every `CONN_LOST` needs a reattach, even one
-    from a silence where the port stayed open.
-  * **While it stands,** every other record is refused with
+* **If the host goes away,** the job's session closes, and the status
+  shows it as the `host lost` flag. The port and the session are told
+  apart: the port can be reopened by anyone, but the session comes back
+  only when the job's own host proves it has the job.
+  * **Closing.** DTR dropping (the port closed, the tab closed, or the
+    cable pulled) closes the session in any stage. Silence closes it after
+    5 s (`HOST_TIMEOUT_MS`, against the host's 100 ms poll), but only in
+    the stages that wait on the host's records: `RUNNING`, `DWELL`, and
+    `BUFFERING` once a layer header has opened. Elsewhere the port is open,
+    so the next speaker is the same session.
+  * **What the job does.** The reason stays the real stage. A job running,
+    dwelling or buffering past its first layer header pauses as for
+    `pause`, mid-cut if need be, and lands `PAUSED` with its resume point.
+    A move under way (a placement route, the tool change's sequence, a jog)
+    runs to its end; a stage at rest stays where it is.
+  * **While it's closed,** every record but a `JOB_HDR` is refused with
     `NACK_CONN_LOST`, whose text says why and what to do:
     `port closed, reattach with JOB_HDR` or
     `host beat timeout, reattach with JOB_HDR`. Text commands are limited
-    to reads, `cancel` and ABORT: nothing the job depends on changes until
-    a host takes it back.
-  * **Placing and tool waits.** In `PLACE` or `TOOL_WAIT` nothing is
-    cutting, so the reason is kept and the operator carries on. A DTR loss
-    there still latches: records are refused with `NACK_CONN_LOST` until a
-    matching `JOB_HDR` clears it, keeping the reason, so a new session
-    can't take the job over without the id check. A silence there doesn't
-    latch: with the port open, the next speaker is the same session.
-    `PREFLIGHT`, `TOOL_CHANGE` and `BUFFERING` before the first layer
-    header are left as they are.
+    to reads, `stop`, `cancel` and the others of kind `any`; the rest
+    answer `err host_lost`, so `place ok`, `mount` and `wzero` wait for a
+    host.
+  * **Reattaching.** At any time the flag is set, mid-move included: after
+    a `SEQRESET`, the host sends the job's `JOB_HDR` again. A matching job
+    id is ACKed, the flag clears, and the job carries on from where it is:
+    a paused job is resumed as after any pause. Nothing of the opening runs
+    again. Any other id is refused with `NACK_JOB_MISMATCH`. A reopened
+    port alone changes nothing, and every close needs a reattach, even one
+    from a silence where the port stayed open.
 
-  `get host` reads 0 while the host is lost. The code: `core0/host_watch.cpp`,
-  `reattach()` in `core0/data_plane.cpp`, and `plannerLandPaused()` in
-  `planner/queue.cpp`.
+  `get host` reads 0 while the session is closed. The code:
+  `core0/host_watch.cpp`, `reattach()` in `core0/data_plane.cpp`, and the
+  text gate in `core0/control_plane.cpp`.
 * **If the power goes**, the controller loses the job entirely. It keeps
   nothing in flash, because writing flash stalls both cores and the
   controller never does it during motion. The host is the only record of the
@@ -797,7 +794,7 @@ Why each header carries what it does:
   config, so reordering the config doesn't change what a job means.
 
 The controller keeps the job header's job id for the life of the job and
-reports it as `get jobid`. It checks it only when a lost host reattaches
+reports it as `get jobid`. It checks it only when a lost host's session reattaches
 (§6): the host sets it to a hash of the job, so only a host with the same
 job can take a held job back. The record count is sent but not read.
 
@@ -818,10 +815,7 @@ while running the queue.
 | `RUNNING` | `DWELL` → `RUNNING` | Core 1 | a plunge waits for the tool's rest |
 | `BUFFERING`, `RUNNING`, `DWELL` | `HOLDING` | Core 1 | `pause` |
 | `HOLDING` | `PAUSED` | Core 0 | at rest, after the lift |
-| `BUFFERING`, `RUNNING`, `DWELL` | `HOLDING` | Core 1 | the host is lost |
-| `HOLDING` | `CONN_LOST` | Core 0 | at rest, after the lift, with the host lost |
-| `PAUSED` | `CONN_LOST` | Core 0 | the host is lost |
-| `CONN_LOST` | `PAUSED` | Core 0 | the job's `JOB_HDR` again |
+| `BUFFERING`, `RUNNING`, `DWELL` | `HOLDING` | Core 1 | the host is lost (§6) |
 | `PAUSED` | `BUFFERING` | Core 0 | a layer header at the resume point |
 | `BUFFERING`, `PAUSED` | `TOOL_CHANGE` | Core 0 | a header whose tool isn't ready, with nothing queued |
 | `RUNNING` | `TOOL_CHANGE` | Core 1 | the same, once the queue runs dry |
@@ -940,10 +934,14 @@ JOGGING, and the job's stage is kept underneath until the jog ends
 * **A dry queue doesn't lift.** The job waits in place and carries on
   without a mark in the cut. The alternative, lifting on a dry queue after
   a timeout, would mark the cut for a host that's merely slow.
-* **A lost host holds the job at once,** in its own reason, `CONN_LOST`
-  (§6). The alternative, cutting on until the queue ran dry, left up to a
-  minute of cutting with no host to stop it, and a pause the operator
-  couldn't tell from their own.
+* **A lost host pauses the job at once** (§6). The alternative, cutting on
+  until the queue ran dry, left up to a minute of cutting with no host to
+  stop it.
+* **A lost host is a status flag, not a job reason.** The reason keeps
+  saying what the machine is doing, and the flag shows at once in any
+  stage, mid-move included, so a host knows when to reattach. The
+  alternative, a reason of its own, could only show once a move had ended,
+  and needed the stage it was held from kept to go back to.
 
 ## 15. Code
 

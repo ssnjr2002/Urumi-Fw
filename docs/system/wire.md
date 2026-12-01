@@ -1,9 +1,9 @@
 # Wire
 
-**Checked against `726714d`.** To see what may have changed since:
+**Checked against `baa25da`.** To see what may have changed since:
 
 ```bash
-git diff 726714d -- src/rp2350/core0/core0.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/usb_protocol.h src/rp2350/core0/host_watch.cpp web/src/link/ web/src/transport/ scripts/nodeflash.py
+git diff baa25da -- src/rp2350/core0/core0.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/usb_protocol.h src/rp2350/core0/host_watch.cpp web/src/link/ web/src/transport/ scripts/nodeflash.py
 ```
 
 Commands, replies, status keys and code names are written as the
@@ -206,9 +206,9 @@ replies are in [commands.md](../reference/commands.md).
 The reply, `STATUS_RSP`, describes one moment on the controller. Its fields
 are in [packets.md](../reference/packets.md#status).
 
-**The host watch.** While a job is open, the controller counts the host lost
-after 5 s with no byte from it (`HOST_TIMEOUT_MS`), or when the port's DTR
-drops; any byte counts, so the status poll is what keeps a quiet host
+**The host watch.** While a job is open, the controller closes the job's
+session when the port's DTR drops, or after 5 s with no byte from it
+(`HOST_TIMEOUT_MS`) while the job waits on records; any byte counts, so the status poll is what keeps a quiet host
 heard. What a lost host does to a job is in
 [controller.md](controller.md) and [jobs.md](jobs.md).
 
@@ -249,9 +249,10 @@ changes, is in [jobs.md](jobs.md). This section is how the records cross.
 * **`ABORT`** asks Core 1 to stop the job; there is no reply. Until the
   job has ended, every job record gets `NACK_ABORTING`. `CJOG` is checked
   before this, so a jog can still brake.
-* **A lost host.** While the controller holds a job for a lost host,
-  every record but a `JOB_HDR` gets `NACK_CONN_LOST`, and a `JOB_HDR` with
-  the expected seq reattaches it or gets `NACK_JOB_MISMATCH`.
+* **A lost host.** While the job's session is closed (the status's
+  `host lost` flag), every record but a `JOB_HDR` gets `NACK_CONN_LOST`,
+  and a `JOB_HDR` with the expected seq reattaches it or gets
+  `NACK_JOB_MISMATCH`.
 * **A half-received record** with no byte for 50 ms
   (`PACKET_RX_TIMEOUT_MS`) is dropped without a reply.
 
@@ -259,8 +260,8 @@ changes, is in [jobs.md](jobs.md). This section is how the records cross.
 
 * **A seq reset.** A session sends `SEQRESET` and waits for its `ACK(0)`
   before a job and before each resume, so every run of frames starts from
-  seq 0. A session coming back to a job the controller holds for a lost host
-  reattaches first: `SEQRESET`, then the job's `JOB_HDR` again, which the
+  seq 0. A session coming back to a job whose status shows `host lost`
+  reattaches first, mid-move included: `SEQRESET`, then the job's `JOB_HDR` again, which the
   controller takes only with a matching job id ([jobs.md](jobs.md) §6).
 * **The window.** A session keeps up to 16 records in flight. Each record is stamped with the next seq as it enters
   the window, and kept until it is ACKed. A resend comes from that copy.

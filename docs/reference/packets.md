@@ -5,10 +5,10 @@ records the host sends, the replies the controller sends back, and how the
 two share one serial stream with the text commands of
 [commands.md](commands.md).
 
-**Checked against `726714d`.** To see what may have drifted since:
+**Checked against `baa25da`.** To see what may have drifted since:
 
 ```bash
-git diff 726714d -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
+git diff baa25da -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
 ```
 
 The controller's side is `src/rp2350/core0/usb_protocol.h`; the host's,
@@ -91,8 +91,8 @@ A complete record is checked in this order; the first that fails answers.
 2. `CJOG` leaves here for its own checks ([Continuous jog](#continuous-jog)),
    and so do `NODEFLASH_PAGE` and `NODEFLASH_READ` ([Node flash](#node-flash)).
 3. An abort under way: `NACK_ABORTING` until the machine is IDLE.
-4. A job held for a lost host (`CONN_LOST`, or a DTR loss latched in
-   `PLACE` or `TOOL_WAIT`): `NACK_CONN_LOST` for anything but a `JOB_HDR`.
+4. A job whose session is closed (status flag `host lost`):
+   `NACK_CONN_LOST` for anything but a `JOB_HDR`.
    A `JOB_HDR` with another seq is ACKed and ignored; with the expected
    seq, a matching job id reattaches and any other gets
    `NACK_JOB_MISMATCH`.
@@ -150,7 +150,7 @@ place of the text, is retired and never sent.
 | `NACK_NO_RESUME` | `0x16` | no | resuming, the `LAYER_HDR` doesn't name where the job stopped (`get resume_layer resume_record`) | `LAYER_HDR` |
 | `NACK_NODE` | `0x17` | yes | the node refused a page or didn't answer; the text is the address and the bus result, such as `0x01200 nak bad_arg` | `NODEFLASH_PAGE`, `NODEFLASH_READ` |
 | `NACK_AXIS_UNAVAILABLE` | `0x18` | yes | an axis it needs can't be put under control now: the layer's head won't select, or a jog's axis has no mapped node | `LAYER_HDR`, `CJOG` |
-| `NACK_CONN_LOST` | `0x19` | yes | the controller holds the job for a lost host; the text says why: `port closed, reattach with JOB_HDR` or `host beat timeout, reattach with JOB_HDR` | the job stream |
+| `NACK_CONN_LOST` | `0x19` | yes | the job's session is closed (status flag `host lost`); the text says why: `port closed, reattach with JOB_HDR` or `host beat timeout, reattach with JOB_HDR` | the job stream |
 | `NACK_JOB_MISMATCH` | `0x1A` | yes | reattaching, the `JOB_HDR`'s job id isn't the open job's; the text is the id sent, in hex | `JOB_HDR` |
 
 `0x03`, `0x05`, `0x09` and `0x0E` are unused.
@@ -170,7 +170,7 @@ Each answers `ACK` or `NACK`.
 
 ### `JOB_HDR`
 
-Opens a job from IDLE. Sent again to a job held for a lost host, it
+Opens a job from IDLE. Sent again to a job whose session is closed, it
 reattaches ([jobs](../system/jobs.md) §6).
 
 | Bytes | Field | Type | Means |
@@ -361,12 +361,12 @@ key ([commands.md](commands.md#get)).
 | 30–31 | layer | u16 | the layer of the record the job is running; `0xFFFF` with no job | |
 | 32–35 | record | u32 | that record; 0 with no job | |
 | 36 | context | u8 | 0 IDLE, 1 JOB, 2 PROBE, 3 HOMING, 4 NODEFLASH | `ctx` |
-| 37 | flags | u8 | bit 0 busy: a step or sequence runs, so a command that needs nothing running answers `err busy`; a paused job's parked ring isn't running. Bit 1 placed: the job is in PLACE with `place set` standing | `busy`, `placed` |
+| 37 | flags | u8 | bit 0 busy: a step or sequence runs, so a command that needs nothing running answers `err busy`; a paused job's parked ring isn't running. Bit 1 placed: the job is in PLACE with `place set` standing. Bit 2 host lost: the job's session is closed until its `JOB_HDR` reattaches ([jobs](../system/jobs.md) §6) | `busy`, `placed`, `host` (inverted) |
 | 38 | CRC8 | u8 | | |
 
 | State | Reason values |
 | --- | --- |
-| JOB | 0 BUFFERING, 1 RUNNING, 2 HOLDING, 3 PAUSED, 4 ABORTING, 5 TOOL_CHANGE, 6 TOOL_WAIT, 7 DWELL, 8 PREFLIGHT, 9 PLACE, 10 CONN_LOST |
+| JOB | 0 BUFFERING, 1 RUNNING, 2 HOLDING, 3 PAUSED, 4 ABORTING, 5 TOOL_CHANGE, 6 TOOL_WAIT, 7 DWELL, 8 PREFLIGHT, 9 PLACE |
 | JOGGING | 1 a step jog (`jog`, `line`, `bez`), 2 a continuous jog, 3 a `goto` |
 | HOMING | 0 a leg runs, 1 between legs |
 | PROBING | 0 a leg runs, 1 between legs with the switch closed, 2 with it open |
