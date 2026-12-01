@@ -258,15 +258,16 @@ static void plannerNack(PlannerQueueResult r, bool contour) {
     switch (r) {
         case PQ_FULL:       sendNack(MSEG_NACK_FULL); return;
         case PQ_BAD_CURVE:  if (contour) sendNack(MSEG_NACK_ORDER, "layer inside a contour");
-                            else         sendNack(MSEG_NACK_BAD_CURVE, "fails its checks");
+                            else         sendNack(MSEG_NACK_BAD_CURVE, "curve fails its checks");
                             return;
         case PQ_SOFT_LIMIT: sendNack(MSEG_NACK_OUT_OF_RANGE, "%s", plannerSoftLimitWhy()); return;
         case PQ_NO_JOB:     sendNack(MSEG_NACK_ORDER, "no layer open"); return;
         case PQ_NO_RESUME:  sendNack(MSEG_NACK_NO_RESUME); return;
-        case PQ_NO_CONFIG:  sendNack(MSEG_NACK_NO_CONFIG, "unconfigured"); return;
-        case PQ_NO_LIMITS:  sendNack(MSEG_NACK_NO_CONFIG, "no_limits"); return;
-        case PQ_NO_FEED:    sendNack(MSEG_NACK_NO_CONFIG, "no_feed"); return;
-        default:            sendNack(MSEG_NACK_BAD_STATE, "planner"); return;
+        case PQ_NOT_HOMED:  sendNack(MSEG_NACK_NOT_HOMED, "a axis not homed, home a"); return;
+        case PQ_NO_CONFIG:  sendNack(MSEG_NACK_NO_CONFIG, "no machine config, upload one"); return;
+        case PQ_NO_LIMITS:  sendNack(MSEG_NACK_NO_CONFIG, "feed or accel is 0 in config"); return;
+        case PQ_NO_FEED:    sendNack(MSEG_NACK_NO_CONFIG, "record before any feed"); return;
+        default:            sendNack(MSEG_NACK_BAD_STATE, "job is stopping"); return;
     }
 }
 
@@ -286,17 +287,17 @@ static void reattach() {
 }
 
 static void acceptJobHdr() {
-    if (machineView() != STATE_IDLE) { sendNack(MSEG_NACK_BAD_STATE, "not idle"); return; }
-    if (!machineCfgValid()) { sendNack(MSEG_NACK_NO_CONFIG, "unconfigured"); return; }
+    if (const uint8_t st = machineView(); st != STATE_IDLE) { sendNack(MSEG_NACK_BAD_STATE, "%s", stateName(st)); return; }
+    if (!machineCfgValid()) { sendNack(MSEG_NACK_NO_CONFIG, "no machine config, upload one"); return; }
     const MachineCfg& c = machineCfg();
     const CfgAxis* axes[2] = { &c.x, &c.y };
     // By node, as Z below: the job selects for itself, so X and Y may be unmapped here.
     for (uint8_t k = 0; k < 2; k++)
-        if (!originValid(axes[k]->node.id)) { sendNack(MSEG_NACK_NOT_HOMED, "%s", axisName(k)); return; }
+        if (!originValid(axes[k]->node.id)) { sendNack(MSEG_NACK_NOT_HOMED, "%s not homed, home %s", axisName(k), axisName(k)); return; }
     // Placement parks every Z and points with the laser.
     for (uint8_t h = 0; h < c.headCount; h++) {
         const CfgNode& z = c.heads[h].z.node;
-        if (busIncludes(z.id) && !originValid(z.id)) { sendNack(MSEG_NACK_NOT_HOMED, "head %u z", h); return; }
+        if (busIncludes(z.id) && !originValid(z.id)) { sendNack(MSEG_NACK_NOT_HOMED, "head %u z not homed, home z", h); return; }
     }
     if (c.laser.node) {
         const uint16_t bit = 1u << c.laser.node;
@@ -305,7 +306,7 @@ static void acceptJobHdr() {
     }
     for (uint8_t k = 0; k < 2; k++) {
         if (!axes[k]->softLimits) {
-            sendNack(MSEG_NACK_NO_CONFIG, "%s softLimits off", axisName(k));
+            sendNack(MSEG_NACK_NO_CONFIG, "%s soft limits off in config", axisName(k));
             return;
         }
     }
@@ -314,11 +315,11 @@ static void acceptJobHdr() {
     if (count < 1 || count > JOB_MAX_TOOLS) { sendNack(MSEG_NACK_BAD_FIELD, "tool count %u", count); return; }
     switch (plannerOpenJob()) {
         case PQ_OK:        break;
-        case PQ_NO_CONFIG: sendNack(MSEG_NACK_NO_CONFIG, "unconfigured"); return;
+        case PQ_NO_CONFIG: sendNack(MSEG_NACK_NO_CONFIG, "no machine config, upload one"); return;
         default:
             // In IDLE, so the ring refused: a jog still owns it.
             if (machineMoving()) sendNack(MSEG_NACK_BUSY);
-            else                 sendNack(MSEG_NACK_BAD_STATE, "planner");
+            else                 sendNack(MSEG_NACK_BAD_STATE, "planner busy, try again");
             return;
     }
     jobId = hdrId();
@@ -374,13 +375,13 @@ static const char* powerUnavailable(const CfgPower& p) {
 // if refused, including when its power node is down or excluded.
 static bool nackHeadFit(const MachineCfg& c, const CfgTool& t, uint8_t head, bool pre) {
     if (head >= c.headCount) {
-        if (pre) preflightFail(MSEG_NACK_TOOL_UNAVAILABLE, "head %u none", head);
-        else     sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u none", head);
+        if (pre) preflightFail(MSEG_NACK_TOOL_UNAVAILABLE, "head %u not in config", head);
+        else     sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u not in config", head);
         return true;
     }
     if (!layerHeadFits(c, t, head)) {
-        if (pre) preflightFail(MSEG_NACK_TOOL_UNAVAILABLE, "head %u no_a", head);
-        else     sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u no_a", head);
+        if (pre) preflightFail(MSEG_NACK_TOOL_UNAVAILABLE, "head %u has no a axis", head);
+        else     sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u has no a axis", head);
         return true;
     }
     if (const char* why = powerUnavailable(t.power)) {
@@ -404,7 +405,7 @@ static void preflightTool(uint8_t id, uint8_t head, const float* box) {
     const CfgHead& hd = c.heads[head];
     if (busIncludes(hd.a.node.id) && !originValid(hd.a.node.id) &&
         (configUnlockRange(hd) > 0 || t->tangential || t->chamberCount > 0)) {
-        preflightFail(MSEG_NACK_NOT_HOMED, "head %u a", head);
+        preflightFail(MSEG_NACK_NOT_HOMED, "head %u a not homed, home a", head);
         return;
     }
     for (uint8_t k = 0; k < 2; k++) {
@@ -421,7 +422,7 @@ static void preflightTool(uint8_t id, uint8_t head, const float* box) {
         const bool fits = layerOriginsNarrow(&r, tip, &high) &&
                           layerOriginsNarrow(&r, layerOrigins(lo, hi, bmin, bmax, 0, 0), &high);
         if (!fits) {
-            preflightFail(MSEG_NACK_OUT_OF_RANGE, "%s %s, tool %u", axisName(k), high ? "high" : "low", id);
+            preflightFail(MSEG_NACK_OUT_OF_RANGE, "%s past %s with tool %u", axisName(k), high ? "max" : "min", id);
             return;
         }
     }
@@ -432,7 +433,7 @@ static void preflightTool(uint8_t id, uint8_t head, const float* box) {
     preIds[preSeen++] = id;
     if (preSeen == preCount) {
         if (!plannerJobSwap(JOB_PREFLIGHT, JOB_PLACE)) {   // unreachable: nothing moves in preflight
-            preflightFail(MSEG_NACK_BAD_STATE, "preflight end");
+            preflightFail(MSEG_NACK_BAD_STATE, "preflight ended early");
             return;
         }
         placeBegin(preX, preY, preBox);
@@ -511,10 +512,14 @@ static bool takeLayer(const LayerHdr& l, uint16_t layerNo, uint32_t record, cons
         case LAYER_OK:           break;
         case LAYER_NOT_MOUNTED:  break;
         case LAYER_TOOL_UNKNOWN: sendNack(MSEG_NACK_TOOL_UNKNOWN, "tool %u", l.tool); return false;
-        case LAYER_NO_HEAD:      sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u none", l.head); return false;
-        case LAYER_NO_A:         sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u no_a", l.head); return false;
-        case LAYER_BAD_P:        sendNack(MSEG_NACK_BAD_FIELD, "p"); return false;
-        case LAYER_BAD_CHAMBER:  sendNack(MSEG_NACK_BAD_FIELD, "chamber %u", l.chamber); return false;
+        case LAYER_NO_HEAD:      sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u not in config", l.head); return false;
+        case LAYER_NO_A:         sendNack(MSEG_NACK_TOOL_UNAVAILABLE, "head %u has no a axis", l.head); return false;
+        case LAYER_P_ZERO:       sendNack(MSEG_NACK_BAD_FIELD, "plunge depth must be over 0"); return false;
+        case LAYER_P_OVERCUT:
+            sendNack(MSEG_NACK_BAD_FIELD, "plunge %.2f mm into bed, max overcut %.2f",
+                     l.p - l.thickness, machineCfg().maxOvercut);
+            return false;
+        case LAYER_BAD_CHAMBER:  sendNack(MSEG_NACK_BAD_FIELD, "chamber %u not on tool %u", l.chamber, l.tool); return false;
     }
     // In TOOL_WAIT only this header leaves: its tool mounted and zeroed, the
     // job goes back and the header is taken as any other.
@@ -573,7 +578,7 @@ static void layerTool(uint8_t id, uint8_t head, const float* box) {
             return;
         }
         if (work < r.lo || work > r.hi) {
-            sendNack(MSEG_NACK_OUT_OF_RANGE, "%s %s, tool %u", axisName(k), work > r.hi ? "high" : "low", id);
+            sendNack(MSEG_NACK_OUT_OF_RANGE, "%s past %s with tool %u", axisName(k), work > r.hi ? "max" : "min", id);
             return;
         }
     }
@@ -589,7 +594,7 @@ static void layerTool(uint8_t id, uint8_t head, const float* box) {
 static void acceptToolHdr() {
     if (pauseRequested) { sendNack(MSEG_NACK_PAUSED); return; }
     if (machineContext != CTX_JOB) { sendNack(MSEG_NACK_ORDER, "tool header outside a job"); return; }
-    if (!machineCfgValid()) { sendNack(MSEG_NACK_NO_CONFIG, "unconfigured"); return; }
+    if (!machineCfgValid()) { sendNack(MSEG_NACK_NO_CONFIG, "no machine config, upload one"); return; }
     float box[4];
     memcpy(box, &pktBuf[4], sizeof box);
     bool good = true;
@@ -597,8 +602,8 @@ static void acceptToolHdr() {
         good = good && isfinite(box[2 * k]) && isfinite(box[2 * k + 1]) && box[2 * k] <= box[2 * k + 1];
     const bool pre = inPreflight();
     if (!good) {
-        if (pre) preflightFail(MSEG_NACK_BAD_FIELD, "box");
-        else     sendNack(MSEG_NACK_BAD_FIELD, "box");
+        if (pre) preflightFail(MSEG_NACK_BAD_FIELD, "layer box empty or inverted");
+        else     sendNack(MSEG_NACK_BAD_FIELD, "layer box empty or inverted");
         return;
     }
     if (pre) preflightTool(pktBuf[1], pktBuf[3], box);
@@ -655,7 +660,7 @@ static void acceptLayer() {
     if (inPreflight()) { preflightFail(MSEG_NACK_ORDER, "layer header in preflight"); return; }
     if (machineContext != CTX_JOB) { sendNack(MSEG_NACK_ORDER, "layer header outside a job"); return; }
     if (jobReason == JOB_PLACE) { sendNack(MSEG_NACK_ORDER, "layer header in place"); return; }
-    if (!machineCfgValid()) { sendNack(MSEG_NACK_NO_CONFIG, "unconfigured"); return; }
+    if (!machineCfgValid()) { sendNack(MSEG_NACK_NO_CONFIG, "no machine config, upload one"); return; }
 
     LayerHdr l;
     l.chamber = pktBuf[1];

@@ -133,9 +133,9 @@ TEST_CASE("layer plunge: p > 0 and at most maxOvercut past the material on a plu
     const uint8_t mounted[2] = { 4, 1 };
     LayerMotion mo;
     CHECK(layerResolve(c, mounted, hdr(1, 1, 0, 0, 2.5f, 2), 10, &mo) == LAYER_OK);
-    CHECK(layerResolve(c, mounted, hdr(1, 1, 0, 0, 2.6f, 2), 10, &mo) == LAYER_BAD_P);
-    CHECK(layerResolve(c, mounted, hdr(1, 1, 0, 0, 0, 2), 10, &mo) == LAYER_BAD_P);
-    CHECK(layerResolve(c, mounted, hdr(1, 1, 0, 0, -1, 2), 10, &mo) == LAYER_BAD_P);
+    CHECK(layerResolve(c, mounted, hdr(1, 1, 0, 0, 2.6f, 2), 10, &mo) == LAYER_P_OVERCUT);
+    CHECK(layerResolve(c, mounted, hdr(1, 1, 0, 0, 0, 2), 10, &mo) == LAYER_P_ZERO);
+    CHECK(layerResolve(c, mounted, hdr(1, 1, 0, 0, -1, 2), 10, &mo) == LAYER_P_ZERO);
     CHECK(layerResolve(c, mounted, hdr(4, 0, 1, 0, 9, 2), 10, &mo) == LAYER_OK);    // pen: p unused
     CHECK(layerBadField(hdr(4, 0, 1, 0, NAN, 2)));
 }

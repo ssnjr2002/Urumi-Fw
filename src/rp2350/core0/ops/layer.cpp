@@ -4,9 +4,9 @@
 #include <math.h>
 
 const char* layerBadField(const LayerHdr& l) {
-    if (!(isfinite(l.feed) && l.feed >= 0)) return "feed";
-    if (!isfinite(l.p)) return "p";
-    if (!(isfinite(l.thickness) && l.thickness >= 0)) return "thickness";
+    if (!(isfinite(l.feed) && l.feed >= 0)) return "layer feed not a number or under 0";
+    if (!isfinite(l.p)) return "plunge depth not a number";
+    if (!(isfinite(l.thickness) && l.thickness >= 0)) return "layer thickness not a number or under 0";
     return nullptr;
 }
 
@@ -37,7 +37,8 @@ LayerResult layerResolve(const MachineCfg& c, const uint8_t* mounted,
     if (l.head >= c.headCount) return LAYER_NO_HEAD;
     const CfgTool* t = configTool(c, l.tool);
     if (!t) return LAYER_TOOL_UNKNOWN;
-    if (t->plunge && (!(l.p > 0) || l.p - l.thickness > c.maxOvercut)) return LAYER_BAD_P;
+    if (t->plunge && !(l.p > 0)) return LAYER_P_ZERO;
+    if (t->plunge && l.p - l.thickness > c.maxOvercut) return LAYER_P_OVERCUT;
     if (t->chamberCount == 0 ? l.chamber != 0
                              : l.chamber < 1 || l.chamber > t->chamberCount)
         return LAYER_BAD_CHAMBER;

@@ -22,6 +22,7 @@ enum PlannerQueueResult : uint8_t {
                     // would swing a blade's axis from a tip outside XY's
     PQ_NO_JOB,      // a record with no job open (no LAYER_HDR yet)
     PQ_NO_RESUME,   // a LAYER_HDR in JOB.PAUSED not naming where the job stopped
+    PQ_NOT_HOMED,   // a tangential or chamber layer with A not homed
 };
 
 namespace planner { struct Bezier; }

@@ -10,7 +10,8 @@ enum LayerResult : uint8_t {
     LAYER_OK,
     LAYER_NO_HEAD,        // the head is beyond headCount
     LAYER_NO_A,           // a tangential or chamber tool on a head without A
-    LAYER_BAD_P,          // a plunging tool's p not > 0, or past maxOvercut below the bed
+    LAYER_P_ZERO,         // a plunging tool's p not > 0
+    LAYER_P_OVERCUT,      // a plunging tool's p past maxOvercut below the bed
     LAYER_BAD_CHAMBER,    // the chamber out of range for the tool
     LAYER_TOOL_UNKNOWN,   // the id is not in the config
     LAYER_NOT_MOUNTED,    // the head has another tool mounted, or none

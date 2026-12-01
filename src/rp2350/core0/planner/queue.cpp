@@ -622,7 +622,7 @@ PlannerQueueResult plannerQueueRecord(planner::Bezier& b, bool start, bool brk, 
     if ((tangential || chamber) && !(limits.max_feed[SLOT_A] > 0 && limits.max_accel[SLOT_A] > 0))
         return PQ_NO_LIMITS;
     // An angle means nothing on an A that is not homed.
-    if ((tangential || chamber) && !(axes_homed & (1u << SLOT_A))) return PQ_BAD_STATE;
+    if ((tangential || chamber) && !(axes_homed & (1u << SLOT_A))) return PQ_NOT_HOMED;
 
     // A resumed record starts at its trim, travelled to as a START's p0.
     const float from = firstRecord ? resumeTrim : 0;
