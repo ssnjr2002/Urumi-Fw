@@ -256,12 +256,13 @@ describe("link/commands: lines sent", () => {
         await cmd.wzero(["x", "zSwitch"]);
         await cmd.wset({ x: 10, z: -2 });
         await cmd.wclear();
+        await cmd.wclear(["z"]);
         await cmd.place("set");
         await cmd.place("go", { x: "max", y: "min" });
         expect(sent).toEqual([
             "goto m xy 10 20", "goto w xy min max 0.5", "goto w z 3", "goto m a 90 2", "goto park 0.5", "goto up",
             "jog xy 1 -1", "jog z 0.5 0.25", "jog x 3",
-            "select anchor", "wzero", "wzero x z_switch", "wset x 10 z -2", "wclear",
+            "select anchor", "wzero", "wzero x z_switch", "wset x 10 z -2", "wclear", "wclear z",
             "place set", "place go xmax ymin",
         ]);
     });

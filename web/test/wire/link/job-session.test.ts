@@ -595,6 +595,10 @@ describe("wire/link/session: placement", () => {
             expect(await link.commands().send("wzero x")).toBe("err bad_state");
             expect(await link.commands().send("wzero")).toBe("err bad_state");
             expect(await link.commands().send("wzero z")).toBe("ok");
+            expect(await link.commands().send("wzero z")).toBe("err zero_already_set z");
+            expect(await link.commands().send("wclear x")).toBe("err bad_state");
+            expect(await link.commands().send("wclear z")).toBe("ok");
+            expect(await link.commands().send("wzero z")).toBe("ok");
             await sess.close();
             expect((await done).ok).toBe(true);
         }, { tools: {}, toolChangeMs: 20 });

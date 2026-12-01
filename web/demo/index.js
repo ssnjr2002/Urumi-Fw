@@ -32,6 +32,7 @@ const cfgInfoOut    = document.getElementById('cfg-info');
 const gotoBtns      = document.querySelectorAll('button.goto, button.goto-row');
 const stopBtn       = document.getElementById('stop');
 const wzeroBtns     = document.querySelectorAll('button.wzero');
+const wclearBtns    = document.querySelectorAll('button.wclear');
 const textCmdBtns   = document.querySelectorAll('button.text-cmd');
 const homeHeadSel   = document.getElementById('home-head');
 const mountHeadSel  = document.getElementById('mount-head');
@@ -95,7 +96,7 @@ function setConnected(on) {
     statusGetBtn.disabled = !on;
     statusPollBox.disabled = !on;
     jogKeysBox.disabled = !on;
-    for (const b of [...selectBtnsDiv.children, ...gotoBtns, ...wzeroBtns, ...textCmdBtns, stopBtn]) b.disabled = !on;
+    for (const b of [...selectBtnsDiv.children, ...gotoBtns, ...wzeroBtns, ...wclearBtns, ...textCmdBtns, stopBtn]) b.disabled = !on;
     cfgPullBtn.disabled = !on;
     cfgPushBtn.disabled = !on || !pushBlob;
     setJobButtons();
@@ -504,6 +505,11 @@ for (const b of gotoBtns) {
 for (const b of wzeroBtns) {
     const axes = b.value.split(' ').map((a) => (a === 'z_switch' ? 'zSwitch' : a));
     b.addEventListener('click', () => act(`wzero ${b.value}`, (c) => c.wzero(axes)));
+}
+
+for (const b of wclearBtns) {
+    const axes = b.value ? b.value.split(' ') : [];
+    b.addEventListener('click', () => act(`wclear ${b.value}`.trim(), (c) => c.wclear(axes)));
 }
 
 // ── home, tool and place ──────────────────────────────────────────────────────

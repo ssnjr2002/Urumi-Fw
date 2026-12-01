@@ -123,7 +123,7 @@ export interface ReadyCommands {
     select(target: number | "anchor"): Promise<void>;
     wzero(axes?: readonly ("x" | "y" | "z" | "zSwitch")[]): Promise<void>;
     wset(offset: { x?: number; y?: number; z?: number }): Promise<void>;
-    wclear(): Promise<void>;
+    wclear(axes?: readonly ("x" | "y" | "z")[]): Promise<void>;
     jog(by: JogDistance, options?: { scale?: number }): Promise<number>;
     goto(target: GotoTarget): Promise<void>;
     mount(head: number, tool: number): Promise<void>;
@@ -399,8 +399,8 @@ export class Commands {
         await this._ok(`wset ${parts.join(" ")}`);
     }
 
-    async wclear(): Promise<void> {
-        await this._ok("wclear");
+    async wclear(axes: readonly ("x" | "y" | "z")[] = []): Promise<void> {
+        await this._ok(["wclear", ...axes].join(" "));
     }
 
     async jog(by: JogDistance, options: { scale?: number } = {}): Promise<number> {

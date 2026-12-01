@@ -1122,7 +1122,21 @@ export class SimTransport implements Transport {
                 if (!(S.state === MachineState.IDLE || toolWait)) return "err bad_state";
                 // XY is held for the whole job.
                 if (toolWait && args[0] !== "z" && args[0] !== "z_switch") return "err bad_state";
-                if ((args[0] ?? "xyz").includes("z")) S.zeroed.add(toolWait ? S.toolHead : 0);
+                const head = toolWait ? S.toolHead : 0;
+                if ((args[0] ?? "xyz").includes("z")) {
+                    if (S.zeroed.has(head)) return "err zero_already_set z";
+                    S.zeroed.add(head);
+                }
+                return "ok";
+            }
+            // Only Z is modelled: `wclear z` (or bare) unsets the stop's head.
+            case "wclear": {
+                if (!S.checkTools) return "err bad_state";
+                const toolWait = S.state === MachineState.JOB && S.job === JobReason.TOOL_WAIT;
+                if (!(S.state === MachineState.IDLE || toolWait)) return "err bad_state";
+                // XY is held for the whole job.
+                if (toolWait && (args.length === 0 || args.some((a) => a !== "z"))) return "err bad_state";
+                if (args.length === 0 || args.includes("z")) S.zeroed.delete(toolWait ? S.toolHead : 0);
                 return "ok";
             }
             // The dot and the work offset are not modelled, so a `go` or `frame` is at rest at once.
