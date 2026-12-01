@@ -977,9 +977,10 @@ them.
     written.
 * **Out of scope:**
   * **`wire.md`'s drift:** its stamp is `0d5cf2b`, behind ~3,050 lines,
-    mostly `web/src/link/`. The next branch that touches `web/src/link/`
-    re-checks it. The node-flash traffic isn't the host link's, so the page
-    needs nothing from this plan.
+    mostly `web/src/link/`. Branch 5's docs left the node-flash traffic out
+    of every page, for `wire.md` to take when re-checked; it did, in
+    `refactor/system-wire-check`, which also moved the sender's page rules
+    there from `packets.md`.
   * **Host-side update:** deferred (Open questions).
 
 ## Open questions
