@@ -642,7 +642,7 @@ export class SimTransport implements Transport {
             this._nack(code, text);
         };
         if (m === MAGIC_JOB_HDR) {
-            if (st !== MachineState.IDLE) return refuse(Nack.BAD_STATE, "not idle");
+            if (st !== MachineState.IDLE) return refuse(Nack.BAD_STATE, Object.keys(MachineState).find((k) => MachineState[k as keyof typeof MachineState] === st) ?? "");
             this.state = MachineState.JOB;
             this.context = MachineContext.JOB;
             this.job = JobReason.PREFLIGHT;
@@ -732,7 +732,7 @@ export class SimTransport implements Transport {
         }
         const jobOpen = st === MachineState.JOB &&
             (this.job === JobReason.BUFFERING || this.job === JobReason.RUNNING);
-        if (!jobOpen) return refuse(Nack.BAD_STATE, "planner");
+        if (!jobOpen) return refuse(Nack.BAD_STATE, "job is stopping");
         if (m === MAGIC_LAYER_HDR) {
             if (this.heldLayer) return refuse(Nack.ORDER, "layer header with one held");
             this.heldLayer = { layer: dv.getUint16(3, true), record: dv.getUint32(5, true) };

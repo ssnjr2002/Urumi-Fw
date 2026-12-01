@@ -58,11 +58,11 @@ describe("wire/link/demux: ACK / NACK routing", () => {
     it("reads a NACK's text by its length, split across chunks", async () => {
         const sinks = makeSinks();
         const d = new Demux(sinks);
-        const nack = packNack(Nack.BAD_FIELD, "chamber 9");
+        const nack = packNack(Nack.BAD_FIELD, "chamber 9 not on tool 1");
         d.feed(nack.subarray(0, 2));
         d.feed(nack.subarray(2, 7));
         d.feed(concat(nack.subarray(7), new Uint8Array([MAGIC_ACK, 4, 0])));
-        expect(await sinks.ack.get(50)).toEqual(new Refusal(Nack.BAD_FIELD, "chamber 9"));
+        expect(await sinks.ack.get(50)).toEqual(new Refusal(Nack.BAD_FIELD, "chamber 9 not on tool 1"));
         expect(((await sinks.ack.get(50)) as Ack).expectedSeq).toBe(4);
         expect(d.idle).toBe(true);
     });

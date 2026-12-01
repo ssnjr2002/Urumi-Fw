@@ -397,10 +397,10 @@ describe("wire/link/session: job headers", () => {
 
     it("a preflight refusal is fatal, with its text", async () => {
         await withLink(async (link, sim) => {
-            sim.refuseTool = { tool: 1, code: Nack.OUT_OF_RANGE, text: "y high, tool 1" };
+            sim.refuseTool = { tool: 1, code: Nack.OUT_OF_RANGE, text: "y past max with tool 1" };
             const { done } = await start(link, 2);
             expect((await done).fatal).toEqual({
-                by: "controller", nack: Nack.OUT_OF_RANGE, text: "y high, tool 1",
+                by: "controller", nack: Nack.OUT_OF_RANGE, text: "y past max with tool 1",
             });
             expect((await link.freshStatus()).state).toBe(MachineState.IDLE);
         });

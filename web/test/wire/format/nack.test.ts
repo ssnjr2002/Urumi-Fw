@@ -9,10 +9,10 @@ import { crc8 } from "../../../src/packets/crc.js";
 
 describe("packets/nack", () => {
     it("packs [magic, code, len, text, crc8] and parses it back", () => {
-        const r = packNack(Nack.OUT_OF_RANGE, "y high, tool 1");
-        expect([r[0], r[1], r[2]]).toEqual([MAGIC_NACK, Nack.OUT_OF_RANGE, 14]);
+        const r = packNack(Nack.OUT_OF_RANGE, "y past max with tool 1");
+        expect([r[0], r[1], r[2]]).toEqual([MAGIC_NACK, Nack.OUT_OF_RANGE, 22]);
         expect(r[r.length - 1]).toBe(crc8(r, 0, r.length - 1));
-        expect(parseNack(r)).toEqual(new Refusal(Nack.OUT_OF_RANGE, "y high, tool 1"));
+        expect(parseNack(r)).toEqual(new Refusal(Nack.OUT_OF_RANGE, "y past max with tool 1"));
     });
 
     it("a code with no text is five bytes, text empty", () => {
