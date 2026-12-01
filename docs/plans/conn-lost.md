@@ -1,6 +1,6 @@
 # Connection lost: a job reason, and reattaching by job id
 
-**Open.** Branch 1 is in Work; branch 2 is planned.
+**Open.** Branch 1 is merged; branch 2 is planned.
 
 Replaces the host watch's dry-queue pause ([host-watch.md](host-watch.md)).
 When the host goes away mid-job, the job holds at once in a new reason,
@@ -132,5 +132,32 @@ back.
 
 ## Status
 
-* Branch 1: planned.
+* Branch 1: merged. Unblocks branch 2.
 * Branch 2: planned.
+
+## Outcome: branch 1
+
+* **Deviations.** `BUFFERING` before the first layer header isn't
+  resumable, so a loss there doesn't hold; nor does one in `PREFLIGHT` or
+  `TOOL_CHANGE`. The `PAUSED` to `CONN_LOST` change is made on Core 0 in
+  `hostWatchTick()` (`plannerJobSwap()`), not in `observe.cpp`.
+  `follower.cpp` only loses its dry-queue check; `plannerLandPaused()`
+  picks the reason from `connLost`.
+* **Interface for branch 2.** `JOB_CONN_LOST = 10`; `NACK_CONN_LOST` 0x19,
+  text `port closed, reattach with JOB_HDR` or
+  `host beat timeout, reattach with JOB_HDR`; `NACK_JOB_MISMATCH` 0x1A, text
+  the id sent as 8 hex digits. A `JOB_HDR` with a stale seq is ACKed and
+  ignored, so the reattach must follow `SEQRESET`. `get pausereason` is gone.
+* **Found while testing.** `CONN_LOST` didn't report its resume point
+  (fixed: `held()` in `planner/queue.cpp`). `get host` read 0 in the pass a
+  silent host spoke (fixed in `hostWatchHeard()`; built, not yet on the
+  machine).
+* **Bench (COM8, pen).** Port closed in `PLACE` and `TOOL_WAIT`: latched,
+  wrong id refused, right id kept the reason. Port closed mid-cut:
+  `CONN_LOST` at once with a lift; reattach gave `PAUSED` at layer 0
+  record 3, and the resume cut on. Port closed while `PAUSED`: `CONN_LOST`.
+  8 s silent mid-cut: `CONN_LOST` with the timeout text; silent in
+  `TOOL_WAIT`: no latch. In `CONN_LOST`, `wzero` refused, `cancel` ended
+  the job. The exact onset of the silence hold wasn't timed.
+* **Docs.** `reference/packets.md` was also updated (NACK table, reason 10,
+  check order); `system/controller.md` got the 5 s only, stamp kept.
