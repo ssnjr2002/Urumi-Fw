@@ -1,6 +1,6 @@
 # Connection lost: holding the job, and reattaching by job id
 
-**Open.** Branch 1 is merged; branches 2 and 3 are planned.
+**Open.** Branches 1 and 2 are merged; branch 3 is planned.
 
 Replaces the host watch's dry-queue pause ([host-watch.md](host-watch.md)).
 When the host goes away mid-job, the job holds at once in a new reason,
@@ -192,7 +192,7 @@ session's loss shows at once, whatever the stage.
 
 * Branch 1: merged. Unblocks branch 2. Its reason 10 and latch are replaced
   by branch 2's flag.
-* Branch 2: planned; worktree `../urumi-conn-lost-stages`.
+* Branch 2: merged. Unblocks branch 3.
 * Branch 3: planned. Its worktree, `../urumi-conn-lost-web`, was made early
   from `37b28c6` and is unchanged; rebase it onto `main` once branch 2
   merges.
@@ -223,3 +223,17 @@ session's loss shows at once, whatever the stage.
   the job. The exact onset of the silence hold wasn't timed.
 * **Docs.** `reference/packets.md` was also updated (NACK table, reason 10,
   check order); `system/controller.md` got the 5 s only, stamp kept.
+
+## Outcome: branch 2
+
+* **Docs.** `system/jobs.md`, `system/wire.md`, `reference/packets.md` and
+  `reference/commands.md`, stamps moved to `baa25da`.
+* **Text commands while the session is closed** get `err host_lost`, a new
+  error string, except reads, the `K_ANY` rows (`stop`, `seqreset`, `feed`,
+  `leg_abort`, `unprobe`) and `cancel`.
+* **Native tests:** `test_cjog` (`axisNode`) and `test_machine`
+  (`nodeflashClose`) failed to link on `main`, missing a stub each; fixed
+  here as a `test:` commit.
+* **Bench checks deferred:** the port dropped mid-cut, mid-placement route,
+  mid-tool-change sequence and at rest, then reattached; silence in
+  `RUNNING`, `DWELL` and `BUFFERING`. Not yet flashed or run on the machine.
