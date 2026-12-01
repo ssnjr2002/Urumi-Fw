@@ -1,0 +1,118 @@
+# Connection lost: a job reason, and reattaching by job id
+
+**Open.** Branches 1 and 2 are planned; neither has started.
+
+Replaces the host watch's dry-queue pause ([host-watch.md](host-watch.md)).
+When the host goes away mid-job, the job holds at once in a new reason,
+`CONN_LOST`, and only a host that proves it has the same job can take it
+back.
+
+## Today
+
+* A lost host pauses the job only once its queue runs dry: `enter()` acts on
+  `hostLost` in `JOB_BUFFERING` alone
+  (`src/rp2350/core1/emit/follower.cpp:133`). With 64 records queued that is
+  up to a minute of cutting with no host.
+* The host is lost on a DTR drop (held until the job pauses or ends) or after
+  3 s of silence (`HOST_TIMEOUT_MS`, `src/rp2350/core0/host_watch.h:13`).
+* The lost-host pause lands `JOB_PAUSED`, told apart only by
+  `pauseReason` (`PAUSE_HOST`, `src/rp2350/ipc/shared_state.h:204`, set in
+  `landHeld()`, `follower.cpp:103`) and the `get pausereason` key.
+* The controller keeps the `JOB_HDR` id (`data_plane.cpp:293`) and reports it
+  as `get jobid`, but checks nothing with it. A takeover sends no `JOB_HDR`:
+  the host compares `get jobid` with its own id (`_takeOver()`,
+  `web/src/link/session.ts:532`), and the controller accepts any resume
+  `LAYER_HDR` that names its resume point.
+* A `JOB_HDR` is refused outside IDLE (`data_plane.cpp:258`).
+
+## Decisions
+
+* **A new job reason, `CONN_LOST`** (`JOB_CONN_LOST = 10`). It is `PAUSED`
+  in everything but how it is left: at rest, ring dropped, tool lifted and
+  off, a resume point recorded.
+* **It is entered when the host is lost,** from any resumable reason:
+  `BUFFERING`, `RUNNING`, `DWELL`, `HOLDING` and `PAUSED`.
+  * A cutting job brakes, records its resume point, lifts and lands
+    `CONN_LOST`, as a pause does, mid-cut if need be.
+  * A `PAUSED` job changes reason to `CONN_LOST` in place.
+  * `PLACE`, `PREFLIGHT`, `TOOL_CHANGE` and `TOOL_WAIT` are left as they
+    are: nothing is cutting, and the operator at the machine carries on.
+* **The host is lost** on a DTR drop, at once, or after **5 s** with nothing
+  heard, whichever comes first. `HOST_TIMEOUT_MS` becomes 5000. The dry-queue
+  rule goes.
+* **`CONN_LOST` is left only by reattaching,** or by `cancel` or `abort`,
+  which work without one.
+* **Reattaching is resending the job's `JOB_HDR`.** In `CONN_LOST`, after a
+  `SEQRESET`:
+  * a `JOB_HDR` whose id matches the open job's is ACKed, and the reason
+    becomes `PAUSED`. The host then resumes as after any pause, with the
+    resume `LAYER_HDR`;
+  * any other id is refused with `NACK_JOB_MISMATCH`, and the job stays
+    `CONN_LOST`.
+  * The reattach runs none of the opening: no preflight, ring, box or limit
+    checks. It compares the id and changes the reason.
+* **Records in `CONN_LOST`** (a `LAYER_HDR`, `TOOL_HDR` or `BEZIER`) are
+  refused with `NACK_CONN_LOST`, so a session that froze and thaws learns
+  where it stands.
+* **Every `CONN_LOST` needs a reattach,** even one from a silence where the
+  port stayed open. The host session does it itself: on `NACK_CONN_LOST` or
+  a status showing `CONN_LOST`, it resends its `JOB_HDR`, then holds
+  `paused`.
+* **`pausereason` goes:** the reason says why the job is held. `get host`
+  and `get dtrdrops` stay.
+* **New NACK codes:** `NACK_CONN_LOST` (0x19) and `NACK_JOB_MISMATCH` (0x1A).
+
+## Branch 1: `feature/conn-lost-pico`
+
+* **Type:** feature. **Depends on:** nothing.
+* **Purpose:** the controller side: the reason, the immediate hold, and
+  reattach by `JOB_HDR`.
+* **Files:**
+  * `src/rp2350/ipc/shared_state.h`: `JOB_CONN_LOST`; `pauseReason` and
+    `PauseReason` go; the `hostLost` comment.
+  * `src/rp2350/core0/host_watch.cpp`, `.h`: 5 s; the loss holds until
+    `CONN_LOST` is left or the job ends, rather than until the job pauses.
+  * `src/rp2350/core1/emit/follower.cpp`: hold on `hostLost` in `RUNNING`,
+    `DWELL` and `BUFFERING`, landing `CONN_LOST`; `landHeld()`/`held()` take
+    which reason to land.
+  * `src/rp2350/core0/ops/observe.cpp` (`held()`) and the `PAUSED` →
+    `CONN_LOST` change at rest: where that change is made is a Read finding.
+  * `src/rp2350/core0/data_plane.cpp`: the `CONN_LOST` gate before the seq
+    guard, the reattach in `acceptJobHdr()`, `NACK_CONN_LOST`; `SEQRESET`
+    admitted in `CONN_LOST` (check in Read).
+  * `src/rp2350/core0/usb_protocol.h`: the two NACK codes.
+  * `src/rp2350/core0/cmd/lifecycle.cpp`: `cancel` and `abort` in
+    `CONN_LOST`; `pause` refused there.
+  * `src/rp2350/core0/cmd/get.cpp`: `pausereason` goes; the state name for
+    reason 10.
+  * `controller/` and `control_plane.cpp`: which text commands `CONN_LOST`
+    admits, as for `PAUSED`.
+* **Docs:** `docs/system/jobs.md` §5 and §6; `docs/system/wire.md` (the
+  reason and NACKs); `docs/reference/commands.md` (`get` keys, commands
+  admitted).
+
+## Branch 2: `feature/conn-lost-web`
+
+* **Type:** feature. **Depends on:** branch 1, for the wire values.
+* **Purpose:** the host side: the reason and NACKs on the wire, the session
+  reattaching by `JOB_HDR`, the simulator and the demo.
+* **Files:**
+  * `web/src/packets/status.ts`: `JobReason.CONN_LOST`.
+  * `web/src/packets/nack.ts`: `CONN_LOST`, `JOB_MISMATCH`.
+  * `web/src/link/session.ts`: `_takeOver()` sends `SEQRESET` and the job's
+    `JOB_HDR` instead of comparing `get jobid`. `NACK_JOB_MISMATCH` ends the
+    session as a controller NACK (`by: "controller"`), and the host reason
+    `"job-mismatch"` goes from `Fatal`. A running session that meets
+    `CONN_LOST` reattaches the same way, then holds `paused`.
+  * `web/src/transport/sim.ts`: models `CONN_LOST`, the reattach and the two
+    NACKs, with a way for tests to drop the host.
+  * `web/test/`: takeover with the same id, another id, records refused in
+    `CONN_LOST`, a thawed session reattaching.
+  * `web/demo/index.js`: the reason's name; the buttons for a job held
+    `CONN_LOST` with no session.
+* **Docs:** `docs/system/jobs.md` §7; `docs/reference/host-api/session.md`.
+
+## Status
+
+* Branch 1: planned.
+* Branch 2: planned.
