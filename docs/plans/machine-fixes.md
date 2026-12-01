@@ -183,17 +183,22 @@ merged
 
   Bare `wclear` no longer clears the other heads' Zs.
   `wclear z` is admitted in TOOL_WAIT; XY stays refused in a job.
-* **`wzero` refuses an axis already zeroed:** `err zero_set`; `wclear` it
+* **`wzero` refuses an axis already zeroed:** `err zero_already_set <axis>`; `wclear` it
   first. XY gains a set flag beside Z's `zSet`
   ([ops/frames.cpp:17](../../src/rp2350/core0/ops/frames.cpp)), set by
   `wzero`, `wset` and `place set`, cleared by `wclear` and boot.
   `wset` overwrites (the value is typed on purpose); `place set` is the
   job's own XY zero and is not refused.
-* **Open, settle in Write:** whether to add `wclear all` for every head's Z;
-  whether `zero_set` names the axis (`err zero_set z`).
+* **Settled in Write:**
+  * The refusal is `err zero_already_set <axis>`, naming the first axis
+    already set, as `err not_homed x` does. Bare `wzero` is refused if any
+    of its axes is set; nothing is set.
+  * No `wclear all`: each head's Z is cleared by selecting it.
+  * Host: `Commands.wclear(axes?: readonly ("x" | "y" | "z")[])`, mirroring
+    `wzero`; the simulator answers `wclear` and refuses a second `wzero z`.
 * **Files:** `controller/cmd/frames.cpp`, `ops/frames.*`,
-  `control_plane.cpp` (`wclear`'s gate), `controller/seq/place.cpp`.
-  Host only if the demo sends `wclear` or `wzero`: check `web/`.
+  `control_plane.cpp` (`wclear`'s gate), `controller/seq/place.cpp`;
+  `web/src/link/commands.ts`, `web/src/transport/sim.ts`.
 * **Doc pages:** `reference/commands.md` (`wclear`, `wzero`, `wset`,
   `zero_set`), `system/controller.md`, `system/jobs.md` (TOOL_WAIT's
   commands).
