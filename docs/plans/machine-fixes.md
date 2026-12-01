@@ -1,6 +1,6 @@
 # Machine fixes
 
-**Open.** Branch 4 is planned; the others are merged.
+**Closed.** Every branch is merged.
 
 Small fixes and improvements found running the machine, one section per
 branch.
@@ -298,4 +298,29 @@ Cancel or Abort.
 
 ### Status
 
-planned
+merged
+
+### Outcome
+
+* **Deviations:** the A cable refusal is `a axis past cable limit 360.0`,
+  with no A value: it fires when no equivalent of the heading fits, so
+  there is no single A to name. The planner library gained
+  `meshRange()`, with a native test; `plannerLayerHeights()` gives the
+  heights to the planner and the layer check alike. The refusal text for
+  a record is set by `queue.cpp` (`plannerSoftLimitWhy()`); jogs and
+  sequences keep their own. `reference/packets.md` was also updated, its
+  stamp moved from `4bd53c1` after reading the whole drift.
+* **The sim** says why a tool change holds, as the controller does, but
+  doesn't model Z's range: the `z travel`/`z cut` holds show only on the
+  machine.
+* **Out of scope:** other A refusals keep their texts. A record for a
+  tangential or chamber tool with A not homed is refused `BAD_STATE`
+  `planner` (`queue.cpp`), which tells the operator nothing; it deserves
+  `a axis not homed`. `no_limits` for A and `head N no_a` are config
+  refusals, left as they are.
+* **Checks:** `pio run -e pico` clean; native 208/208; web typecheck and
+  lint clean, 681 passed, 1 skipped. The demo was not run in a browser.
+* **Bench deferred:** not flashed. Z zeroed at the top, a one-layer job
+  holds in `PAUSED` at the layer with `z travel … over max, zero lower`;
+  `wclear z`, `wzero z` lower, Resume runs it.
+* **Unblocks:** nothing; the plan is closed.
