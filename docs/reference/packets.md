@@ -5,14 +5,16 @@ records the host sends, the replies the controller sends back, and how the
 two share one serial stream with the text commands of
 [commands.md](commands.md).
 
-**Checked against `d50b174`.** To see what may have drifted since:
+**Checked against `0bb8b6e`.** To see what may have drifted since:
 
 ```bash
-git diff d50b174 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
+git diff 0bb8b6e -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
 ```
 
 The controller's side is `src/rp2350/core0/usb_protocol.h`; the host's,
-`web/src/packets/constants.ts`. The two are kept equal byte for byte.
+`web/src/packets/constants.ts`. The two are kept equal byte for byte, except
+the [node-flash](#node-flash) records and `NACK_NODE`, which the host library
+doesn't send or read: `scripts/nodeflash.py` does.
 Strings are written as the [notation](../README.md#notation) says.
 
 ## Framing
@@ -387,6 +389,8 @@ Reads and writes a node's application flash, through its bootloader, while
 the node-flash context is open on it: `nodeflash <id>` opens it,
 `nodeflash_end` closes it ([commands.md](commands.md#nodeflash)). Outside
 the context each record answers `NACK_BAD_STATE`, its text the state's name.
+The sender is `scripts/nodeflash.py`, not the host library;
+[node update](../system/node-update.md) covers a whole update.
 
 | Record | Magic | Direction | Bytes |
 | --- | --- | --- | --- |

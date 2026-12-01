@@ -1,9 +1,9 @@
 # Firmware build
 
-**Checked against `edd9880`.** To see what may have changed since:
+**Checked against `0bb8b6e`.** To see what may have changed since:
 
 ```bash
-git diff edd9880 -- platformio.ini scripts/pio/ src/rp2350/main.cpp src/rp2350/core1/bus/uart_9bit.pio src/node/board/
+git diff 0bb8b6e -- platformio.ini scripts/pio/ scripts/nodeflash.py .vscode/tasks.json src/rp2350/main.cpp src/rp2350/core1/bus/uart_9bit.pio src/node/board/
 ```
 
 Commands and code names are written as the [notation](../README.md#notation)
@@ -408,6 +408,38 @@ and after it the trailer page (`trailer.hex` in the build folder), as
 bootloader instead, over the console or the bus. A node runs its application
 only after `CMD_BOOT_RUN` ([nodes](nodes.md) §3).
 
+Once a node has its bootloader, its application can also go on over the bus,
+through the controller, with no UPDI adapter. The env `nodeflash` does that.
+It builds nothing of its own: its Build only prints how to use it, and its
+Upload refuses. Its pre-script (`scripts/pio/nodeflash.py`) adds custom
+targets instead, under Project Tasks → nodeflash → Custom:
+
+| Target | Title | Writes |
+| --- | --- | --- |
+| `flash_all` | Flash all | every env with a `custom_node_id` |
+| `flash_node<N>` | Flash node N | that env's node, one target per env |
+| `flash_selection` | Flash selection | the ids in `custom_nodes`, such as `3` or `1-3,6` |
+
+```bash
+pio run -e nodeflash -t flash_node3
+```
+
+A target first builds every selected `nodeN` env, so a build error stops it
+before anything is written. Then it writes the nodes one at a time with
+`scripts/nodeflash.py write`, each env's `firmware.hex` to the node with that
+env's `custom_node_id`, and stops at the first node that fails. The script
+refuses a node whose bootloader reports another type than the env's
+`NODE_TYPE`. [Node update](node-update.md) covers what each write does.
+
+`custom_backup = yes` reads each node's committed image before writing it,
+to `.pio/nodeflash-backup/node<id>-<timestamp>.bin`; `nodeflash.py write`
+can put such a file back. `pio run` has no option to set a project option,
+so the environment variables `NODEFLASH_NODES` and `NODEFLASH_BACKUP`
+override `custom_nodes` and `custom_backup`. `.vscode/tasks.json` uses them:
+its task "Nodeflash: selection" (Terminal → Run Task) asks for both in input
+boxes. The port is `upload_port`, `--upload-port`, or else the one Raspberry
+Pi USB device connected.
+
 The controller has a second target for its filesystem:
 
 ```bash
@@ -455,12 +487,22 @@ filesystem alone.
   same encoder the host uses to push a config, so the flashed blob and a
   pushed one can't drift. The cost is that `uploadfs` needs the web package
   installed.
+* **Node applications over the bus from Python, not the host.** The update
+  is a fixed set of records with no schema to share, and
+  `scripts/nodeflash.py` already speaks it, so PlatformIO calls that. Going
+  through the web host would make every node upload need the web package
+  for no check the script lacks.
+* **Custom targets, not an upload per node.** `nodeN`'s Upload stays UPDI,
+  which works on a node with no bootloader. A sidebar task can't take
+  arguments, so the selection is a project option plus an editor task.
 
 ## Code
 
 * `platformio.ini`
 * `scripts/pio/config_image.py`
-* `scripts/pio/upload_bootloader.py`, `node_boot.py`
+* `scripts/pio/upload_bootloader.py`, `node_boot.py`, `nodeflash.py`
+* `scripts/nodeflash.py`
+* `.vscode/tasks.json`
 * `include/boot_layout.h`
 * `src/rp2350/main.cpp`
 * `src/rp2350/core1/bus/uart_9bit.pio`, `uart_9bit.pio.h`
