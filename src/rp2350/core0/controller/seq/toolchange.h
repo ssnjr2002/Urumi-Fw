@@ -7,6 +7,8 @@
 // (NACK_TOOL_CHANGE) and holds the job; once the ring is dry the job is in
 // TOOL_CHANGE:
 //   * the tool mounted and zeroed: select the head, then back;
+//   * the tool mounted, not zeroed: select the head, park every Z, then
+//     TOOL_WAIT; the tool stays on;
 //   * otherwise the sequence SEQ_TOOL_CHANGE, the stop: select the head and
 //     unmount it (tool 0), park every Z, turn its A to machine 0 if it has
 //     `unlockRange` (LEGS), a line to the mount position (RING). Then

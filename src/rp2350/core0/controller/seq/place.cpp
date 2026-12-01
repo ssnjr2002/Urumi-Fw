@@ -21,6 +21,7 @@ static uint8_t     prevHead;          // the selection before the job
 static OriginRange rangeX, rangeY;
 static float       bbox[4];           // xmin, xmax, ymin, ymax
 static float       lastOff[2];        // the last set job's (xmin, ymin); zero from boot
+static uint32_t    lastOffResets;     // framesWorkXYResets() when lastOff was set
 static bool        parking;           // the next step parks the Zs
 static float       route[5][2];       // machine XY, the lines still to run from routeAt
 static uint8_t     routeLen, routeAt;
@@ -107,7 +108,9 @@ static void start(void) {
     if (!selectPointer()) { fail("no_pointer"); return; }
     if (const char* why = zsReady()) { fail(why); return; }
     // The zero is written only by `place set`, so the handoff is carried by the dot.
-    // The dot starts where the last set job's corner was: the work zero itself from boot.
+    // The dot starts where the last set job's corner was: the work zero itself from
+    // boot, and once the work XY has been reset since.
+    if (lastOffResets != framesWorkXYResets()) lastOff[0] = lastOff[1] = 0;
     const bool low = machineCfg().workArea.present;
     route[0][0] = layerHandoff(framesWork(SLOT_X) + lastOff[0] - bbox[0], rangeX, low) + bbox[0];
     route[0][1] = layerHandoff(framesWork(SLOT_Y) + lastOff[1] - bbox[2], rangeY, low) + bbox[2];
@@ -172,6 +175,7 @@ const char* placeSet(void) {
     framesDotWindowOff();
     lastOff[0] = bbox[0];
     lastOff[1] = bbox[2];
+    lastOffResets = framesWorkXYResets();
     isSet = true;
     return nullptr;
 }

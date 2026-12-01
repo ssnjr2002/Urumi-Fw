@@ -20,6 +20,7 @@ static uint8_t wantHead, wantTool;
 static uint8_t backTo;        // BUFFERING or PAUSED
 static float   targetX, targetY, feed;
 static uint8_t step;          // the next of: park the Zs, unlock the head's A, the line
+static bool    zeroOnly;      // the tool is on its head, only its Z zero is missing
 
 // sequenceFail wants one token: `node 3 excluded` reads node_3_excluded.
 static void fail(const char* why) {
@@ -38,7 +39,7 @@ static bool ready(uint8_t head, uint8_t tool) {
 static bool advance(void) {
     uint8_t nodes[CFG_MAX_HEADS];
     const CfgHead& hd = machineCfg().heads[wantHead];
-    while (step < 3) {
+    while (step < (zeroOnly ? 1 : 3)) {
         const char* why = nullptr;
         switch (step++) {
             case 0:
@@ -80,15 +81,19 @@ static void start(void) {
         if (!plannerJobSwap(JOB_TOOL_CHANGE, backTo)) fail("bad_state");
         return;
     }
-    if ((axes_homed & 0x3) != 0x3) { fail("not_homed"); return; }
-    if (const char* why = framesNamed("mount", &targetX, &targetY)) { fail(why); return; }
-    const MachineCfg& c = machineCfg();
-    feed = fminf(c.x.jogFeed, c.y.jogFeed);
-    if (!(feed > 0)) { fail("no_feed"); return; }
+    // Mounted but unzeroed: park the Zs and wait for the zero; the tool stays on.
+    zeroOnly = toolsMounted(wantHead) == wantTool;
     if (const char* why = zsReady()) { fail(why); return; }
-    if (configUnlockRange(c.heads[wantHead]) > 0)
-        if (const char* why = aReady(wantHead)) { fail(why); return; }
-    toolsMount(wantHead, 0);
+    if (!zeroOnly) {
+        if ((axes_homed & 0x3) != 0x3) { fail("not_homed"); return; }
+        if (const char* why = framesNamed("mount", &targetX, &targetY)) { fail(why); return; }
+        const MachineCfg& c = machineCfg();
+        feed = fminf(c.x.jogFeed, c.y.jogFeed);
+        if (!(feed > 0)) { fail("no_feed"); return; }
+        if (configUnlockRange(c.heads[wantHead]) > 0)
+            if (const char* why = aReady(wantHead)) { fail(why); return; }
+        toolsMount(wantHead, 0);
+    }
 
     // The job's ring is idle and empty in TOOL_CHANGE.
     const uint32_t s = spin_lock_blocking(plannerLock);

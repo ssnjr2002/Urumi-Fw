@@ -104,6 +104,9 @@ bool framesSetWork(uint8_t k, float v);
 void framesClearWork(void);
 // XY back to the config's `work` block alone.
 void framesResetWorkXY(void);
+// Counts framesResetWorkXY calls: a value kept beside the work XY is stale
+// once this has moved.
+uint32_t framesWorkXYResets(void);
 // Clear head h's work Z for a new tool: 0 and unset until the next Z zero
 // (framesSetWork). framesWorkZSet reports it.
 void framesUnsetWorkZ(uint8_t h);

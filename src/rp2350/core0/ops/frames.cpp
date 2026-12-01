@@ -29,10 +29,15 @@ void framesClearWork(void) {
     for (uint8_t h = 0; h < CFG_MAX_HEADS; h++) framesUnsetWorkZ(h);
 }
 
+static uint32_t xyResets;
+
 void framesResetWorkXY(void) {
     if (!machineCfgValid()) return;
     configWorkOrigin(machineCfg(), &workX, &workY);
+    xyResets++;
 }
+
+uint32_t framesWorkXYResets(void) { return xyResets; }
 
 void framesUnsetWorkZ(uint8_t h) {
     if (h >= CFG_MAX_HEADS) return;
