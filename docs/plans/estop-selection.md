@@ -1,6 +1,6 @@
 # E-stop and selection: never stuck at none
 
-**Open.** Branch 1 is not started.
+**Closed.** Branch 1 is merged.
 
 After `stop` and `unstop` the axes map is forgotten, so the selection reads
 `none` while the laser stays on. A job then fails `NOT_HOMED x` although
@@ -66,10 +66,13 @@ anchor selected is refused `NO_CONFIG`, which names the wrong cause.
   `controller/seq/controller.cpp`, `cmd/lifecycle.cpp`, `data_plane.cpp`,
   `ops/cjog.cpp`, `usb_protocol.h`, `web/src/packets/nack.ts`.
 * **Doc pages:** `reference/packets.md`, `reference/host-api/packets.md`,
-  `reference/commands.md` (`stop`, `unstop`, `select`), `system/jobs.md`,
+  `reference/commands.md` (`stop`, `unstop`, `select`; `slot_map` sits
+  below the selection: it changes no selection or laser, so after
+  `slot_map - - - -` the status can still read `anchor` while jogs are
+  refused `AXIS_UNAVAILABLE`), `system/jobs.md`,
   `system/controller.md`, `system/wire.md`.
-* **Open:** whether the demo ends a job on `AXIS_UNAVAILABLE` as it
-  does on `TOOL_UNAVAILABLE`.
+* **Settled:** the host ends a job on `AXIS_UNAVAILABLE` with no change, as on
+  any code it doesn't resend or hold on (`link/session.ts`).
 * **Checks:** `pio run -e pico`, `pio run -e node3`; `pnpm typecheck`, `pnpm lint`, `pnpm test`
   in `web/`. On the machine, node 3 flashed over the bus: `stop` turns the
   laser off, `unstop` shows the anchor with the
@@ -77,6 +80,26 @@ anchor selected is refused `NO_CONFIG`, which names the wrong cause.
 
 ### Status
 
-In progress.
+merged
 
 ### Outcome
+
+* **Deviations:** `axesSelectAnchor` takes `keepWrongType` as well, so boot
+  and `unstop` keep a wrong-type node pending as before. `unstop` ends with
+  `controllerSelectDefault()`, split from `controllerApplyDefaultMap()`
+  without its `framesReset`: the anchor with a laser, `defaultHead` without.
+  Placement maps X and Y itself now, through `axesSelectAnchor`.
+* **Added on the machine:** `get laser` read `on` after `stop` with the dot
+  off; the cached state now goes `off` on a laser node's make-safe and on
+  the e-stop sweep (`rpcLaserSwept`).
+* **Unblocks:** nothing waits on this branch.
+* **Out of scope:**
+  * `slot_map` bypasses the selection; documented in `reference/commands.md`,
+    not changed.
+  * A `JOG_NACK` carries no text, so a refused jog can't say which axis.
+  * The host's `Nack` lacks `NODE` 0x17.
+  * `system/jobs.md` keeps its stamp at `821fac6`: about 1,200 lines of
+    drift from earlier commits were not checked. Re-check the whole page.
+  * In a worktree with `web/node_modules` linked to `main`'s, pnpm's deps
+    check tries to reinstall; run scripts with
+    `--config.verify-deps-before-run=false`.
