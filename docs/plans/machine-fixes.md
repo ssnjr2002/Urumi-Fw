@@ -1,6 +1,11 @@
-# E-stop and selection: never stuck at none
+# Machine fixes
 
-**Closed.** Branch 1 is merged.
+**Open.** Branch 1 is merged; branches 2 and 3 are planned.
+
+Small fixes and improvements found running the machine, one section per
+branch.
+
+## E-stop and selection: never stuck at none
 
 After `stop` and `unstop` the axes map is forgotten, so the selection reads
 `none` while the laser stays on. A job then fails `NOT_HOMED x` although
@@ -8,7 +13,7 @@ every node homed, because the X homed bit lives on the slot, not the node;
 `select anchor` maps X and Y back and the same job runs. A Z jog with the
 anchor selected is refused `NO_CONFIG`, which names the wrong cause.
 
-## Vocabulary
+### Vocabulary
 
 | Word | Means |
 | --- | --- |
@@ -17,7 +22,7 @@ anchor selected is refused `NO_CONFIG`, which names the wrong cause.
 | `axesSelectAnchor` | the one path that selects the anchor, beside `axesSelectHead` |
 | `AXIS_UNAVAILABLE` | new NACK `0x18`: an axis the request needs can't be put under control |
 
-## Decisions
+### Decisions
 
 * The laser shows the anchor is selected. Whatever selects the anchor
   turns it on. Make-safe turns it off on the laser's node, so the e-stop
@@ -103,3 +108,85 @@ merged
   * In a worktree with `web/node_modules` linked to `main`'s, pnpm's deps
     check tries to reinstall; run scripts with
     `--config.verify-deps-before-run=false`.
+
+## Branch 2: `fix/place-toolchange`
+
+Seen on the machine: after a job, `wclear`, then the same job again,
+placement started the dot at 125.919, 121.919 instead of the boot start
+54.612, 5.000. The job's first layer wanted tool 2, still mounted on head 0
+but unzeroed by the `wclear`, and the tool change unmounted it and drove to
+the mount position.
+
+### Plan
+
+* **Type:** fix. **Depends on:** nothing.
+* **Causes:**
+  * Placement starts the dot at the work zero plus `lastOff`, the last set
+    job's (xmin, ymin)
+    ([seq/place.cpp:23,112-113,173-174](../../src/rp2350/core0/controller/seq/place.cpp)).
+    `wclear` resets the work XY to the boot corner
+    ([ops/frames.cpp:26-35](../../src/rp2350/core0/ops/frames.cpp)) but
+    leaves `lastOff`, so it pairs the old offset with the new zero.
+  * The tool change has two paths: ready (mounted and zeroed) or the full
+    stop ([seq/toolchange.cpp:32-34,77-101](../../src/rp2350/core0/controller/seq/toolchange.cpp)).
+    A mounted, unzeroed tool takes the full stop: `toolsMount(head, 0)`,
+    park the Zs, A to machine 0, a line to the mount position.
+* **Commits:**
+  1. `fix(pico)`: `lastOff` goes back to zero wherever the work XY is reset
+     (`framesResetWorkXY`: `wclear`, `framesReset`), so placement after
+     `wclear` starts where it does after boot.
+  2. `fix(pico)`: the tool change with the wanted tool already mounted on
+     the head but unzeroed: select the head, park the Zs, then TOOL_WAIT.
+     No unmount, no A turn, no line to the mount position. The resent
+     header's check is unchanged.
+* **Files:** `controller/seq/place.*`, `ops/frames.cpp`,
+  `controller/seq/toolchange.*`, `data_plane.cpp` and `usb_protocol.h`
+  (comments).
+* **Doc pages:** `system/jobs.md` (placement's start, the tool change),
+  `reference/commands.md` if `wclear`'s entry names placement.
+* **Checks:** `pio run -e pico`. On the machine: the log above repeated;
+  the second placement starts at the boot point, and the change holds
+  without unmounting.
+
+### Status
+
+planned
+
+## Branch 3: `feature/wclear-axes`
+
+### Plan
+
+* **Type:** feature. **Depends on:** branch 2 (both touch the `wclear`
+  path).
+* **`wclear` by axis,** mirroring `wzero`
+  ([cmd/frames.cpp:153-159](../../src/rp2350/core0/controller/cmd/frames.cpp)):
+
+  | Command | Clears |
+  | --- | --- |
+  | `wclear x`, `wclear y` | that axis, back to the work area's min corner |
+  | `wclear z` | the selected head's Z |
+  | `wclear` | XY and the selected head's Z |
+
+  Bare `wclear` no longer clears the other heads' Zs.
+  `wclear z` is admitted in TOOL_WAIT; XY stays refused in a job.
+* **`wzero` refuses an axis already zeroed:** `err zero_set`; `wclear` it
+  first. XY gains a set flag beside Z's `zSet`
+  ([ops/frames.cpp:17](../../src/rp2350/core0/ops/frames.cpp)), set by
+  `wzero`, `wset` and `place set`, cleared by `wclear` and boot.
+  `wset` overwrites (the value is typed on purpose); `place set` is the
+  job's own XY zero and is not refused.
+* **Open, settle in Write:** whether to add `wclear all` for every head's Z;
+  whether `zero_set` names the axis (`err zero_set z`).
+* **Files:** `controller/cmd/frames.cpp`, `ops/frames.*`,
+  `control_plane.cpp` (`wclear`'s gate), `controller/seq/place.cpp`.
+  Host only if the demo sends `wclear` or `wzero`: check `web/`.
+* **Doc pages:** `reference/commands.md` (`wclear`, `wzero`, `wset`,
+  `zero_set`), `system/controller.md`, `system/jobs.md` (TOOL_WAIT's
+  commands).
+* **Checks:** `pio run -e pico`; `web/` checks if touched. On the machine:
+  each `wclear` form, `wzero` twice refused, re-zero after `wclear z` in a
+  tool change.
+
+### Status
+
+planned
