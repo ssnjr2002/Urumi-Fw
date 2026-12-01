@@ -46,8 +46,10 @@ void hostWatchTick(void) {
         else if (quiet > HOST_TIMEOUT_MS && cutting(why)) lostWhy = kTimeout;
     }
     // Every pass: a late block's hold buffers again and is paused from there.
-    // A move, or a stage at rest, is left as it is.
+    // A move, or a stage at rest, is left as it is. A job still in preflight
+    // has moved nothing and can't be reattached partway: it ends.
     if (lostWhy && cutting(why) && !pauseRequested) pauseRequested = true;
+    if (lostWhy && why == JOB_PREFLIGHT) plannerClosePreflight();
 }
 
 bool hostWatchLost(void) { return lostWhy != nullptr; }

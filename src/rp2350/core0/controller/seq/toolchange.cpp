@@ -17,7 +17,9 @@
 static bool    active;        // a header asked for a change in this job
 static bool    started;       // the job reached TOOL_CHANGE and the change began
 static uint8_t wantHead, wantTool;
-static uint8_t backTo;        // BUFFERING or PAUSED
+static bool    newLayer;      // a new layer's change, not one from PAUSED
+static uint16_t resumeLayer;  // a new layer's first record: its resume point
+static uint32_t resumeRecord;
 static float   targetX, targetY, feed;
 static uint8_t step;          // the next of: park the Zs, unlock the head's A, the line
 static bool    zeroOnly;      // the tool is on its head, only its Z zero is missing
@@ -76,9 +78,10 @@ static bool selectHead(uint8_t head) {
 }
 
 static void start(void) {
+    if (newLayer) plannerToolResume(resumeLayer, resumeRecord);
     if (!selectHead(wantHead)) { fail("no_head"); return; }
     if (ready(wantHead, wantTool)) {
-        if (!plannerJobSwap(JOB_TOOL_CHANGE, backTo)) fail("bad_state");
+        if (!plannerJobSwap(JOB_TOOL_CHANGE, JOB_PAUSED)) fail("bad_state");
         return;
     }
     // Mounted but unzeroed: park the Zs and wait for the zero; the tool stays on.
@@ -105,15 +108,22 @@ static void start(void) {
     if (!advance() && sequenceLive()) sequenceEnd();
 }
 
-bool toolChangeBegin(uint8_t head, uint8_t tool) {
+bool toolChangeBegin(uint8_t head, uint8_t tool, uint16_t layer, uint32_t record) {
     bool fromPaused;
     if (plannerHoldForTool(&fromPaused) != PQ_OK) return false;
-    active   = true;
-    started  = false;
-    wantHead = head;
-    wantTool = tool;
-    backTo   = fromPaused ? JOB_PAUSED : JOB_BUFFERING;
+    active       = true;
+    started      = false;
+    wantHead     = head;
+    wantTool     = tool;
+    newLayer     = !fromPaused;
+    resumeLayer  = layer;
+    resumeRecord = record;
     return true;
+}
+
+void toolChangeWant(uint8_t* head, uint8_t* tool) {
+    *head = wantHead;
+    *tool = wantTool;
 }
 
 bool toolChangeHolding(void) {
@@ -129,7 +139,7 @@ bool toolChangeWaiting(void) {
 bool toolChangeLeave(uint8_t head, uint8_t tool) {
     if (!toolChangeWaiting() || sequenceLive() || !ready(head, tool)) return false;
     if (!selectHead(head)) return false;
-    return plannerJobSwap(JOB_TOOL_WAIT, backTo);   // false while a jog runs
+    return plannerJobSwap(JOB_TOOL_WAIT, JOB_PAUSED);   // false while a jog runs
 }
 
 void toolChangeTick(void) {

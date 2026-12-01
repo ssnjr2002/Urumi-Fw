@@ -85,13 +85,17 @@ PlannerQueueResult plannerHoldForTool(bool* fromPaused);
 // to the job. False if the job is not in `from` or the ring is in use.
 bool plannerJobSwap(uint8_t from, uint8_t to);
 
-// Where a paused job resumes: the layer and record a LAYER_HDR must name.
-// False unless JOB.PAUSED.
+// Where a held job resumes: the layer and record a LAYER_HDR must name.
+// False unless JOB.PAUSED, TOOL_CHANGE or TOOL_WAIT.
 bool plannerResumePoint(uint16_t* layer, uint32_t* record);
 
+// A new layer's tool change has begun: it resumes at `layer`, `record`, from
+// the curve's start. Only in JOB.TOOL_CHANGE.
+void plannerToolResume(uint16_t layer, uint32_t record);
+
 // Where a job is: the record its running block belongs to (an inserted block
-// carries the record it leads into), the resume point while paused, the
-// oldest queued or next expected record before a block runs. False with no job.
+// carries the record it leads into), the resume point while paused or in a tool
+// change, the oldest queued or next expected record before a block runs. False with no job.
 // `ctx` gets machineContext, read under the same lock.
 bool plannerExecPoint(uint16_t* layer, uint32_t* record, uint8_t* ctx);
 

@@ -187,10 +187,9 @@ static void feedPacket(uint8_t b) {
     }
 
     // A job holding for a tool change takes nothing until it is back, except a
-    // header in TOOL_WAIT, which may bring it back.
+    // layer header in TOOL_WAIT, which may bring it back.
     const bool layer = pktBuf[0] == LAYER_HDR_MAGIC;
-    const bool header = layer || pktBuf[0] == TOOL_HDR_MAGIC;
-    if (toolChangeHolding() && !(header && toolChangeWaiting())) {
+    if (toolChangeHolding() && !(layer && toolChangeWaiting())) {
         sendNack(MSEG_NACK_TOOL_CHANGE);
         return;
     }
@@ -468,8 +467,12 @@ static bool takeLayer(const LayerHdr& l, uint16_t layerNo, uint32_t record) {
     PlannerQueueResult r = plannerLayerCheck(mo.cutFeed, layerNo, record);
     if (r == PQ_OK && (!ready || l.head != framesSelected())) {
         if (!ready || !machineBusFree()) {
-            if (toolChangeBegin(l.head, l.tool)) sendNack(MSEG_NACK_TOOL_CHANGE);
-            else                                 sendNack(MSEG_NACK_BAD_STATE, "no tool change");
+            if (toolChangeBegin(l.head, l.tool, layerNo, record)) {
+                heldLayer = false;   // the job resumes at it, after the change
+                sendNack(MSEG_NACK_TOOL_CHANGE);
+            } else {
+                sendNack(MSEG_NACK_BAD_STATE, "no tool change");
+            }
             return false;
         }
         const char* why = nullptr;
@@ -575,9 +578,10 @@ static void acceptBezier() {
     markAck();
 }
 
-// In JOB.PAUSED, or back in TOOL_WAIT from there with none held, the layer
-// resumes on the current tool and head. Anywhere else it is new: held for its
-// TOOL_HDR, and no layer numbers are compared, a retransmit stops at the seq guard.
+// In JOB.PAUSED the layer resumes on the current tool and head; in TOOL_WAIT,
+// on the change's, once it is back in PAUSED. Anywhere else it is new: held for
+// its TOOL_HDR, and no layer numbers are compared, a retransmit stops at the
+// seq guard.
 static void acceptLayer() {
     if (pauseRequested) { sendNack(MSEG_NACK_PAUSED); return; }
     if (inPreflight()) { preflightFail(MSEG_NACK_ORDER, "layer header in preflight"); return; }
@@ -599,9 +603,12 @@ static void acceptLayer() {
     if (const char* field = layerBadField(l)) { sendNack(MSEG_NACK_BAD_FIELD, "%s", field); return; }
 
     if (jobReason == JOB_PAUSED) heldLayer = false;   // a pause drops the held layer
-    if (jobReason == JOB_PAUSED || (toolChangeWaiting() && !heldLayer)) {
+    if (jobReason == JOB_PAUSED) {
         l.tool = curTool;
         l.head = curHead;
+        if (!takeLayer(l, layerNo, record)) return;
+    } else if (toolChangeWaiting()) {
+        toolChangeWant(&l.head, &l.tool);
         if (!takeLayer(l, layerNo, record)) return;
     } else {
         if (heldLayer) { sendNack(MSEG_NACK_ORDER, "layer header with one held"); return; }

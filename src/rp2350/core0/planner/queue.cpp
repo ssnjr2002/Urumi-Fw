@@ -305,9 +305,16 @@ void plannerEndContour() { inContour = false; }
 
 static bool paused() { return machineContext == CTX_JOB && jobReason == JOB_PAUSED; }
 
+// Held at a resume point: paused, or in a tool change, which goes back to PAUSED.
+static bool held() {
+    const uint8_t why = jobReason;
+    return machineContext == CTX_JOB &&
+           (why == JOB_PAUSED || why == JOB_TOOL_CHANGE || why == JOB_TOOL_WAIT);
+}
+
 bool plannerResumePoint(uint16_t* layer, uint32_t* record) {
     const uint32_t s = spin_lock_blocking(plannerLock);
-    const bool ok = paused();
+    const bool ok = held();
     if (ok) {
         // An empty ring at the pause: the job goes on at the next record.
         *layer  = jobResume.known ? jobResume.layer  : curLayer;
@@ -323,8 +330,8 @@ bool plannerExecPoint(uint16_t* layer, uint32_t* record, uint8_t* ctx) {
     const bool ok = *ctx == CTX_JOB;
     if (ok) {
         const planner::Block* b = plannerRing.oldest();
-        if (paused() && jobResume.known) { *layer = jobResume.layer; *record = jobResume.record; }
-        else if (paused())  { *layer = curLayer;      *record = nextRecord; }
+        if (held() && jobResume.known) { *layer = jobResume.layer; *record = jobResume.record; }
+        else if (held())  { *layer = curLayer;      *record = nextRecord; }
         else if (jobExec.known) { *layer = jobExec.layer; *record = jobExec.record; }
         else if (b)        { *layer = b->layer;      *record = b->record; }
         else               { *layer = curLayer;      *record = nextRecord; }
@@ -426,6 +433,12 @@ void plannerClosePreflight() {
 }
 
 bool plannerLayerOpened() { return layerOpened; }
+
+void plannerToolResume(uint16_t layer, uint32_t record) {
+    const uint32_t s = spin_lock_blocking(plannerLock);
+    if (machineContext == CTX_JOB && jobReason == JOB_TOOL_CHANGE) jobResume = {true, layer, record, 0};
+    spin_unlock(plannerLock, s);
+}
 
 bool plannerInContour() { return inContour; }
 

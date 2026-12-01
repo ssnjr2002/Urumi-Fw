@@ -14,13 +14,20 @@
 //     `unlockRange` (LEGS), a line to the mount position (RING). Then
 //     TOOL_WAIT: `mount`, `unmount` (any head), `jog`, `select`, `wzero`,
 //     `wclear z`, `goto probe` and `goto mount` are admitted.
-// Only a resent header leaves TOOL_WAIT: with its tool mounted on its head and
-// zeroed it goes back and is taken; otherwise it is NACK_TOOL_CHANGE again.
-// Back is BUFFERING, or PAUSED if the change came from there. A refusal after
-// the NACK fails the change (sequenceFail), which ends the job.
+// The change goes back to PAUSED, whatever it came from. A new layer's change
+// drops its held header: once in TOOL_CHANGE the resume point is that layer's
+// first record, on the change's tool and head. Only a LAYER_HDR naming the
+// resume point leaves TOOL_WAIT: with the tool mounted on its head and zeroed
+// the job goes back to PAUSED and the header resumes it there, as any resume;
+// otherwise it is NACK_TOOL_CHANGE again. A refusal after the NACK fails the
+// change (sequenceFail), which ends the job.
 
-// The header wants `tool` on `head`. False if the job cannot hold for it now.
-bool toolChangeBegin(uint8_t head, uint8_t tool);
+// The header for layer `layer`, from `record`, wants `tool` on `head`. False
+// if the job cannot hold for it now.
+bool toolChangeBegin(uint8_t head, uint8_t tool, uint16_t layer, uint32_t record);
+
+// The head and tool the change wants: what a resume in TOOL_WAIT runs on.
+void toolChangeWant(uint8_t* head, uint8_t* tool);
 
 // The job is holding for a change: records, and headers outside TOOL_WAIT, are
 // NACK_TOOL_CHANGE.
