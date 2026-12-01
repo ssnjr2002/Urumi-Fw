@@ -4,7 +4,7 @@ Every text command the controller answers: every row of its command tables
 (`kCommands` and `kControllerCommands` in
 `src/rp2350/core0/control_plane.cpp`), and every key `get` reads.
 
-**Checked against `83966dd`.** To see what may have drifted since:
+**Checked against `0b04d54`.** To see what may have drifted since:
 
 ```bash
 git diff 83966dd -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
@@ -1149,11 +1149,14 @@ wzero [x] [y] [z|z_switch]
 
 The work offset becomes the selected tip's position on the named axes; bare is
 X, Y, and Z when a head's Z is bound. `z_switch` zeroes with the tip on the
-head's switch.
+head's switch. An axis already zeroed is refused: `wclear` it first. Nothing
+is set unless every named axis can be.
 
 **Replies:**
 
 - `ok`
+- `err zero_already_set x|y|z`: the first named axis already set, by a
+  `wzero`, a `wset` or a job's placement
 - `err bad_state`: X or Y in a job
 - `err no_switch_height`: `z_switch` on a head with no switch height
 - `err not_homed x|y|z`
@@ -1167,7 +1170,8 @@ head's switch.
 wset <axis> <v> …
 ```
 
-Sets the work offset in machine units, per axis (x, y, z).
+Sets the work offset in machine units, per axis (x, y, z), whether or not
+the axis is already set.
 
 **Replies:**
 
@@ -1181,14 +1185,22 @@ Sets the work offset in machine units, per axis (x, y, z).
 ### wclear
 
 ```
-wclear
+wclear [x] [y] [z]
 ```
 
-The work offset's XY back to the work area's min corner (no work area: the
-soft ranges' low ends); every head's work Z unset.
+Clears the work offset on the named axes, so `wzero` may set them again. X
+and Y go back to the work area's min corner (no work area: the soft ranges'
+low ends); Z is the selected head's, unset. Bare is X, Y, and Z when a
+head's Z is bound; other heads' Zs are kept.
 
-**Replies:** `ok`, `err bad_state` (in a job), `err usage`
-**Runs:** `write`, `needs config`; not in a job
+**Replies:**
+
+- `ok`
+- `err bad_state`: X or Y in a job
+- `err no_head`: `z` with no head's Z bound
+- `err usage`
+
+**Runs:** `write`, `tool wait`, `needs config`; X and Y not in a job
 
 ### jog
 

@@ -1,6 +1,6 @@
 # Jobs
 
-**Checked against `2f48dd6`.** To see what may have changed since:
+**Checked against `0b04d54`.** To see what may have changed since:
 
 ```bash
 git diff 2f48dd6 -- src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
@@ -822,7 +822,7 @@ JOGGING, and the job's stage is kept underneath until the jog ends
 | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR`, `BEZIER` | data plane | ACK, or NACK with a reason and its text |
 | ABORT | data plane, one byte | none; the status shows idle |
 | `pause`, `cancel`, `place …` | text | `ok` or `err <why>` |
-| `mount`, `goto`, `jog`, `wzero` during a hold | text | as outside a job |
+| `mount`, `goto`, `jog`, `wzero`, `wclear z` during a hold | text | as outside a job |
 | the job's stage, the record being cut, the lift reason | `STATUS_RSP` | |
 
 **Core 0 and Core 1**, through shared state ([cores](cores.md)):

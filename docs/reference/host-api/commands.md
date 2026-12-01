@@ -12,7 +12,7 @@ const cmd = link.commands();
 await cmd.home({ form: "xy" });
 ```
 
-**Checked against `e511050`.** To see what may have changed since:
+**Checked against `0b04d54`.** To see what may have changed since:
 
 ```bash
 git diff e511050 -- web/src/link/
@@ -632,6 +632,12 @@ wzero(axes?: readonly ("x" | "y" | "z" | "zSwitch")[]): Promise<void>
 * `axes`: none means X, Y, and Z when a head's Z is bound. `"zSwitch"`
   zeroes Z with the tip on the head's switch.
 
+**Exceptions**
+
+* [`CommandError`](#commanderror) with `reason` `"zero_already_set"` if an
+  axis is already zeroed; the reply names it. [`wclear()`](#commandswclear)
+  it first.
+
 ### `Commands.wset()`
 
 Sets the work offset in machine mm, per axis.
@@ -648,14 +654,20 @@ wset(offset: { x?: number; y?: number; z?: number }): Promise<void>
 
 ### `Commands.wclear()`
 
-Puts the work zero's X and Y back at the work area's min corner, and
-forgets every head's work Z.
+Clears the work zero on these axes, so [`wzero()`](#commandswzero) may set
+them again: X and Y go back to the work area's min corner, and the selected
+head's Z is forgotten.
 
 **Syntax**
 
 ```ts
-wclear(): Promise<void>
+wclear(axes?: readonly ("x" | "y" | "z")[]): Promise<void>
 ```
+
+**Parameters**
+
+* `axes`: none means X, Y, and Z when a head's Z is bound. Other heads'
+  Zs are kept.
 
 ### `Commands.jog()`
 
