@@ -229,7 +229,7 @@ Each pass, in order:
    **The node-flash watch** (`nodeflashTick()`) closes the NODEFLASH context
    after 10 s with no node-flash command or record while no page moves.
    **The host watch** (`hostWatchTick()`) then marks the host lost when DTR
-   is down or nothing arrived for 3 s in a job ([jobs](jobs.md) §6).
+   is down or nothing arrived for 5 s in a job ([jobs](jobs.md) §6).
 2. **The host's input** (`processSerial()`). Every waiting USB byte: a binary
    record goes to the data plane, the status request is answered, anything else
    builds a text line, run when it ends. Each command and record is
