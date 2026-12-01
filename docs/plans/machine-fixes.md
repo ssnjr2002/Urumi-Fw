@@ -283,8 +283,8 @@ Cancel or Abort.
     | lift | `z lift 3.20 mm over max` |
     | plunge | `z plunge 1.50 mm under min` |
     | mesh walk on a curve | `z mesh 0.80 mm over max` |
-    | A's cable range | `a 410.0 past cable limit 360.0` |
-    | a blade's A turn | `a turn takes the blade tip past x` |
+    | A's cable range | `a axis past cable limit 360.0` |
+    | a blade's A turn | `a axis turn takes blade tip past x` |
   * The host: `Session.holdText`, the text of the refusal that started the
     hold, set and cleared with `hold`. The demo's job line shows it.
 * **Files:** `data_plane.cpp`, `planner/queue.*`, `ops/mesh.*`;
