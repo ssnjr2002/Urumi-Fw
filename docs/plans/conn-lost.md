@@ -1,6 +1,6 @@
 # Connection lost: holding the job, and reattaching by job id
 
-**Open.** Branches 1 and 2 are merged; branches 3 and 4 are planned.
+**Open.** Branches 1, 2 and 3 are merged; branch 4 is planned.
 
 Replaces the host watch's dry-queue pause ([host-watch.md](host-watch.md)).
 When the host goes away mid-job, the job holds at once in a new reason,
@@ -272,10 +272,10 @@ queued. Only the session that was refused knows, from its window. And in
 * Branch 1: merged. Unblocks branch 2. Its reason 10 and latch are replaced
   by branch 2's flag.
 * Branch 2: merged. Unblocks branch 3.
-* Branch 3: planned. Unblocks branch 4.
-* Branch 4: Read phase done, paused for branch 3. Its worktree,
-  `../urumi-conn-lost-web`, holds uncommitted packet edits; it rebases onto
-  `main` once branch 3 merges.
+* Branch 3: merged. Unblocks branch 4.
+* Branch 4: Read phase done. Its worktree, `../urumi-conn-lost-web`, holds
+  uncommitted packet edits and `4ec456a`, which `292cb6d` supersedes; it
+  rebases onto `main`, dropping `4ec456a`.
 
 ## Outcome: branch 1
 
@@ -317,3 +317,28 @@ queued. Only the session that was refused knows, from its window. And in
 * **Bench checks deferred:** the port dropped mid-cut, mid-placement route,
   mid-tool-change sequence and at rest, then reattached; silence in
   `RUNNING`, `DWELL` and `BUFFERING`. Not yet flashed or run on the machine.
+
+## Outcome: branch 3
+
+* **Deviations.** In `TOOL_WAIT` only a `LAYER_HDR` passes the gate; a
+  `TOOL_HDR` gets `NACK_TOOL_CHANGE`. A change whose tool is ready by the
+  time it starts goes straight to `PAUSED`. The resume point is set in
+  `toolchange.cpp`'s `start()` by `plannerToolResume()`; a resume in
+  `TOOL_WAIT` runs on `toolChangeWant()`.
+* **Interface for branch 4.** The `tool` hold leaves as `paused` does: a
+  `LAYER_HDR` at the status's resume point, read in `TOOL_WAIT` (or
+  `PAUSED`, which a tool hold can land in directly). `PREFLIGHT` is never
+  found after a reattach: a loss there ends the job.
+* **Until branch 4 merges,** the web host on `main` sticks at a tool change:
+  it resends the refused `TOOL_HDR`, gets `NACK_TOOL_CHANGE`, and holds
+  `tool` again. Flash branches 3 and 4 together.
+* **Found, left as is.** Between the ring running dry and the next Core 0
+  pass, `TOOL_CHANGE` reports the old layer's next record; a host reads the
+  resume point in `TOOL_WAIT` only. A resume skips `layerTool()`'s reach
+  check, as a resume from `PAUSED` always has; it passed when the
+  `TOOL_HDR` was first refused, and `TOOL_WAIT` changes only Z.
+* **Tests.** No native test covers the tool change or the data plane, so
+  there is no failing-first test. `pio run -e pico` clean, native 207/207.
+* **Bench deferred,** with branch 4: a tool change for a new layer and from
+  a pause, resumed by the same session and by one that took over; a wrong
+  resume header in `TOOL_WAIT`; the port dropped in `PREFLIGHT`.
