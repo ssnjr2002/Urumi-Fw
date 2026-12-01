@@ -1,9 +1,9 @@
 # Jobs
 
-**Checked against `baa25da`.** To see what may have changed since:
+**Checked against `4bd53c1`.** To see what may have changed since:
 
 ```bash
-git diff baa25da -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
+git diff 4bd53c1 -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
 ```
 
 Commands, replies and code names are written as the
@@ -320,16 +320,20 @@ the job ends.
 
 When the tool isn't ready, the controller refuses the tool header with
 `NACK_TOOL_CHANGE`. The refusal is deliberate: it means "not yet". The
-header isn't used up. The host keeps it, and will send it again once the
-tool is ready. That way the controller doesn't have to remember the layer
-while it waits.
+layer header it was waiting on is dropped, and the layer becomes the job's
+**resume point**, as for a pause (§5): the layer and its first record, to
+be cut on the tool and head the change is for. Whoever sends the job next,
+the same session or one that took it over, learns where to carry on from
+the controller, not from what it sent before.
 
 What happens next depends on whether the machine is still cutting the
 previous layer:
 
 * **If it's at rest**, the job moves straight to `TOOL_CHANGE`.
 * **If it's still cutting**, the controller lets it finish everything
-  already queued, and moves to `TOOL_CHANGE` when the queue runs out.
+  already queued, and moves to `TOOL_CHANGE` when the queue runs out. The
+  resume point is set only then: a pause before it resumes the layer being
+  cut, on its own tool, and the change is dropped.
 
 In `TOOL_CHANGE`, the controller runs a short sequence to get the head
 ready for the operator:
@@ -349,22 +353,27 @@ parks every Z, then waits: the tool stays on, A doesn't turn, and the head
 doesn't go to `mount`.
 
 (If the tool turns out to be ready by the time the sequence starts, it
-skips all that and goes straight back.)
+skips all that and goes straight to `PAUSED`.)
 
 Then the job waits in `TOOL_WAIT`. The operator swaps the tool, tells the
 controller with `mount`, and zeroes Z. They can jog and use `goto` while
 they do it.
 
-The only way out of `TOOL_WAIT` is the host sending the header again. If the
-right tool is now mounted and zeroed, the job goes back to where it was
-(buffering, or paused if the change started from a pause), and the header is
-taken as normal. If not, it gets `NACK_TOOL_CHANGE` again and the job keeps
-waiting.
+While it changes and waits, the status and `get resume_layer
+resume_record` report the resume point, as in `PAUSED`.
+
+The only way out of `TOOL_WAIT` is the host sending a layer header naming
+the resume point, as for a resume. If the right tool is now mounted and
+zeroed, the job goes back to `PAUSED`, however the change started, and the
+header resumes it there (§5): a header naming any other point is refused
+with `NACK_NO_RESUME`, and the job stays paused. If the tool isn't ready, it
+gets `NACK_TOOL_CHANGE` again and the job keeps waiting. Anything else,
+a tool header included, gets `NACK_TOOL_CHANGE`.
 
 The code: `takeLayer()`, `layerTool()` and `acceptLayer()` in
 `data_plane.cpp`; `layerResolve()` in `ops/layer.cpp`;
-`controller/seq/toolchange.cpp`; `plannerHoldForTool()` in
-`planner/queue.cpp`.
+`controller/seq/toolchange.cpp`; `plannerHoldForTool()`,
+`plannerToolResume()` and `plannerResumePoint()` in `planner/queue.cpp`.
 
 ## 4. Records into motion
 
@@ -497,7 +506,9 @@ send again.
 ### Resume
 
 To resume, the host sends the layer header again, naming the resume point:
-the layer, and the record it stopped in. The controller only accepts a
+the layer, and the record it stopped in. The status and
+`get resume_layer resume_record` report it. A tool change leaves the same
+way (§3). The controller only accepts a
 layer header that matches its resume point exactly. Anything else is
 refused. That way a stray record, left over from before the pause, can't
 start the machine moving again.
@@ -555,7 +566,9 @@ the abort happened are turned away, rather than slipping in after the brake.
   apart: the port can be reopened by anyone, but the session comes back
   only when the job's own host proves it has the job.
   * **Closing.** DTR dropping (the port closed, the tab closed, or the
-    cable pulled) closes the session in any stage. Silence closes it after
+    cable pulled) closes the session in any stage; in `PREFLIGHT` it ends
+    the job instead, since nothing has moved and the tool headers already
+    taken can't be told to a new session. Silence closes it after
     5 s (`HOST_TIMEOUT_MS`, against the host's 100 ms poll), but only in
     the stages that wait on the host's records: `RUNNING`, `DWELL`, and
     `BUFFERING` once a layer header has opened. Elsewhere the port is open,
@@ -817,10 +830,11 @@ while running the queue.
 | `HOLDING` | `PAUSED` | Core 0 | at rest, after the lift |
 | `BUFFERING`, `RUNNING`, `DWELL` | `HOLDING` | Core 1 | the host is lost (§6) |
 | `PAUSED` | `BUFFERING` | Core 0 | a layer header at the resume point |
+| `PREFLIGHT` | idle | Core 0 | the host is lost (§6) |
 | `BUFFERING`, `PAUSED` | `TOOL_CHANGE` | Core 0 | a header whose tool isn't ready, with nothing queued |
 | `RUNNING` | `TOOL_CHANGE` | Core 1 | the same, once the queue runs dry |
 | `TOOL_CHANGE` | `TOOL_WAIT` | Core 0 | the head is at `mount`, or, with the tool mounted and only its Z zero missing, the Zs are parked |
-| `TOOL_CHANGE`, `TOOL_WAIT` | `BUFFERING` or `PAUSED` | Core 0 | the tool is ready |
+| `TOOL_CHANGE`, `TOOL_WAIT` | `PAUSED` | Core 0 | the tool is ready: as the change starts, or on a layer header in `TOOL_WAIT`, which then resumes |
 | any, moving | `ABORTING` | Core 1 | ABORT or an alarm |
 | `ABORTING` | idle | Core 0 | at rest, after the lift |
 | at rest | idle | Core 0 | `cancel` |
@@ -868,6 +882,7 @@ JOGGING, and the job's stage is kept underneath until the jog ends
 | `jobExec`, `jobLift` | Core 1 | Core 0, the status |
 | `jobResume` | Core 1 | Core 0, to check a resume |
 | the current tool and head (`curTool`, `curHead`), the held layer header | Core 0, data plane | Core 0 |
+| a tool change's tool, head and the new layer's resume point | Core 0, `toolChangeBegin()` | Core 0, in `TOOL_CHANGE` |
 | the valid origins (`preX`, `preY`) and the job's box | Core 0, during preflight | placement |
 | the work zero for X and Y | Core 0, `place set` | everything that moves |
 | the last placed corner (`lastOff`) | Core 0, `place set`; dropped once the work XY is reset | the next job's handoff |
@@ -931,6 +946,12 @@ JOGGING, and the job's stage is kept underneath until the jog ends
   own restart in place (`restartFrom`).
 * **Resume is a layer header at the resume point,** so a stray record can't
   restart motion. The alternative was a `resume` text command.
+* **A tool change is left as a pause is,** from a resume point the
+  controller reports. Any host that has the job can then carry on after a
+  tool change, not just the session that was refused. The alternative,
+  keeping the layer header and waiting for its tool header again, needed
+  the host to remember which layer was held, which a host that took the job
+  over couldn't know.
 * **A dry queue doesn't lift.** The job waits in place and carries on
   without a mark in the cut. The alternative, lifting on a dry queue after
   a timeout, would mark the cut for a host that's merely slow.

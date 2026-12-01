@@ -4,10 +4,10 @@ Every text command the controller answers: every row of its command tables
 (`kCommands` and `kControllerCommands` in
 `src/rp2350/core0/control_plane.cpp`), and every key `get` reads.
 
-**Checked against `baa25da`.** To see what may have drifted since:
+**Checked against `4bd53c1`.** To see what may have drifted since:
 
 ```bash
-git diff baa25da -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
+git diff 4bd53c1 -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
 ```
 
 Strings are written as the [notation](../README.md#notation) says. Binary
@@ -214,7 +214,7 @@ n (or head n, for `unlocked`), whether mapped or not.
 | `homed` | mask: nodes holding an origin | |
 | `faults` | the fault mask, as `STATUS_RSP` (e.g. `0x0004`) | |
 | `job` | 0 BUFFERING, 1 RUNNING, 2 HOLDING, 3 PAUSED, 4 ABORTING, 5 TOOL_CHANGE, 6 TOOL_WAIT, 7 DWELL, 8 PREFLIGHT, 9 PLACE | not in a job |
-| `resume_layer` | the layer a paused job resumes at | no resume point |
+| `resume_layer` | the layer a held job resumes at: paused, or in `TOOL_CHANGE` or `TOOL_WAIT` ([jobs](../system/jobs.md) §3, §5) | no resume point |
 | `resume_record` | the record within it | no resume point |
 | `liftreason` | the latest lift's reasons, comma-separated: `end`, `corner`, `duty`, `deadline`, `unwind`, `pause`, `abort` (`dry` reserved) | not JOB, or before the first lift |
 | `liftcount` | lifts begun since the job opened | not JOB |

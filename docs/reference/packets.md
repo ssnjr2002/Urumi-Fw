@@ -5,10 +5,10 @@ records the host sends, the replies the controller sends back, and how the
 two share one serial stream with the text commands of
 [commands.md](commands.md).
 
-**Checked against `baa25da`.** To see what may have drifted since:
+**Checked against `4bd53c1`.** To see what may have drifted since:
 
 ```bash
-git diff baa25da -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
+git diff 4bd53c1 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
 ```
 
 The controller's side is `src/rp2350/core0/usb_protocol.h`; the host's,
@@ -77,8 +77,8 @@ the next seq it will take.
 The host's job session keeps up to 16 records unconfirmed. After 200 ms with
 no reply, `NACK_CRC`, `NACK_FULL`, `NACK_BUSY` or `NACK_ABORTING`, it
 resends from the oldest unconfirmed record. On `NACK_PAUSED`,
-`NACK_TOOL_CHANGE` or `NACK_NO_RESUME` it holds, and resends when the job can
-take records again. Any other NACK ends the session.
+`NACK_TOOL_CHANGE` or `NACK_NO_RESUME` it holds, and resends from the resume
+point the status reports when the job can take records again. Any other NACK ends the session.
 
 `NODEFLASH_PAGE` uses the same seq, `expectedSeq` and ACK, with its own rule
 for when the ACK comes ([Node flash](#node-flash)).
@@ -96,8 +96,8 @@ A complete record is checked in this order; the first that fails answers.
    A `JOB_HDR` with another seq is ACKed and ignored; with the expected
    seq, a matching job id reattaches and any other gets
    `NACK_JOB_MISMATCH`.
-5. A job holding for a tool change: `NACK_TOOL_CHANGE`, except a header while
-   it waits for the tool.
+5. A job holding for a tool change: `NACK_TOOL_CHANGE`, except a `LAYER_HDR`
+   while it waits for the tool.
 6. A paused job: `NACK_PAUSED` for anything but a `LAYER_HDR`. Any state but
    IDLE or a job: `NACK_BAD_STATE`, text the state's name, such as `HOMING`.
 7. The seq ([above](#the-job-streams-seq-and-ack)).
@@ -140,7 +140,7 @@ place of the text, is retired and never sent.
 | `NACK_BUSY` | `0x0B` | no | a step or sequence holds the machine, or a jog the ring: `get busy`; resend later; a node-flash read while pages move | `JOB_HDR`, `CJOG`, `NODEFLASH_READ` |
 | `NACK_TOOL_LIST` | `0x0C` | yes | a tool preflight already declared, or one it never declared | `TOOL_HDR` |
 | `NACK_TOOL_UNKNOWN` | `0x0D` | yes | a tool id the config doesn't have | `TOOL_HDR`, `LAYER_HDR` |
-| `NACK_TOOL_CHANGE` | `0x0F` | no | the job holds for a tool change; the header was not taken | the job stream |
+| `NACK_TOOL_CHANGE` | `0x0F` | no | the job holds for a tool change; the header was not taken, and the job resumes at its layer once the tool is ready | the job stream |
 | `NACK_TOOL_UNAVAILABLE` | `0x10` | yes | the head, its A, its nodes or the tool's power node can't run the tool, or the laser's node is down or excluded | `JOB_HDR`, `TOOL_HDR`, `LAYER_HDR` |
 | `NACK_OUT_OF_RANGE` | `0x11` | yes | outside the travel: no origin fits, past the work area or soft range, or the mesh takes Z out | `TOOL_HDR`, `BEZIER`, `CJOG` |
 | `NACK_NOT_HOMED` | `0x12` | yes | an axis it needs isn't homed, or a head's Z or A has no origin | `JOB_HDR`, `TOOL_HDR`, `CJOG` |
@@ -223,7 +223,7 @@ A refusal in preflight ends the job.
 
 ### `LAYER_HDR`
 
-Starts a layer, held until its `TOOL_HDR`; or, in a paused job, resumes it.
+Starts a layer, held until its `TOOL_HDR`; or, in a paused job or one waiting in `TOOL_WAIT`, names the resume point and resumes it.
 
 | Bytes | Field | Type | Means |
 | --- | --- | --- | --- |
@@ -247,7 +247,7 @@ Starts a layer, held until its `TOOL_HDR`; or, in a paused job, resumes it.
 | `NACK_TOOL_UNKNOWN` | resuming, the current tool is no longer in the config |
 | `NACK_TOOL_UNAVAILABLE` | the head doesn't exist, or has no A for the tool |
 | `NACK_AXIS_UNAVAILABLE` | at rest, the head won't select: `head 1 not selected: <why>`, the why as `select` answers it |
-| `NACK_TOOL_CHANGE` | the layer's tool is not mounted and zeroed on its head; the job holds for a change and the header is not taken |
+| `NACK_TOOL_CHANGE` | the layer's tool is not mounted and zeroed on its head; the job holds for a change and the header is not taken. In `TOOL_WAIT`, the tool is still not ready |
 | `NACK_BAD_STATE` | the job can't hold for a tool change |
 
 `0xA2`, an older `LAYER_HDR` with a plunge scale in place of `p`, is retired
@@ -386,8 +386,8 @@ key ([commands.md](commands.md#get)).
 
 `layer` and `record` say how far the job has run, which the host can't tell
 from what it sent: the record the running block belongs to (a travel, lift,
-plunge or swivel carries the record it leads into); while paused, where the
-job resumes; before any block runs, the oldest queued record or the next one
+plunge or swivel carries the record it leads into); while paused or in a
+tool change, where the job resumes; before any block runs, the oldest queued record or the next one
 expected.
 
 `0xA0`, `0xA3`, `0xA4`, `0xA6` and `0xA7` are older status layouts, retired and never
