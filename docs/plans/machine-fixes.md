@@ -247,28 +247,53 @@ Cancel or Abort.
 * **Decisions:**
   * A layer whose heights don't fit at the head's zero isn't ready, as an
     unzeroed head isn't ([data_plane.cpp:461](../../src/rp2350/core0/data_plane.cpp)).
-    It holds in the zero-only tool change (branch 2): Zs parked, tool left
-    on, `TOOL_WAIT`. The operator re-zeros (`wclear z`, `wzero z`) and
-    resumes; the header is checked again. Nothing new on the wire, and the
-    session's `tool` hold covers it.
+    The tool header gets `NACK_TOOL_CHANGE`, and the change, finding the
+    tool mounted and zeroed, lands straight in `PAUSED`
+    ([toolchange.cpp:79](../../src/rp2350/core0/controller/seq/toolchange.cpp)),
+    as a ready change already does ([conn-lost.md](conn-lost.md) branch 3).
+    `toolchange.cpp` is unchanged and the Zs aren't parked. The operator
+    re-zeros in `PAUSED` (`wclear z`, jog, `wzero z`) and resumes; the
+    resume header is checked again in `takeLayer()`. Nothing new on the
+    wire, and the session's `tool` hold, left from `PAUSED`, covers it.
+  * The mesh offsets come from the live mesh (`meshOffsetAt`) at the tip
+    positions (work zero plus box): the latch is per ring, and the previous
+    layer may still run. Their extremes over the box are exact: the box's
+    corners, the grid nodes inside it, and its edges' grid-line crossings.
   * Checked: the travel height (`clearZ()`) and cut height (`cutZ()`)
     ([queue.cpp:483-484](../../src/rp2350/core0/planner/queue.cpp)), each
     with the mesh's lowest and highest offset over the layer's box, against
     Z's soft range. The records are still checked as today.
   * The tool header's box is kept with the layer, so a layer resumed by its
     header alone (`PAUSED`, `TOOL_WAIT`) is checked too.
-  * `NACK_TOOL_CHANGE` says why: `tool`, `zero`, `z high` or `z low`. The
-    record refusal names its move: `z lift`, `z plunge`, `z travel`,
-    `z mesh`, `a range`, `a swing`.
-  * The host: the session's `tool` hold carries the refusal text, and the
-    demo's job line shows it ("zero Z: z high").
+  * Refusal texts say what failed, by how much, and what to do, within
+    `NACK_TEXT_MAX` (48). `NACK_TOOL_CHANGE`:
+
+    | Cause | Text |
+    | --- | --- |
+    | tool not mounted | `tool 2 not on head 0, mount it` |
+    | Z not zeroed | `head 0 z not zeroed, wzero z` |
+    | another head, bus busy | `head 1 waits for the bus to rest` |
+    | travel too high | `z travel 3.20 mm over max, zero lower` |
+    | cut too low | `z cut 1.50 mm under min, zero higher` |
+
+    `NACK_OUT_OF_RANGE` on a record, naming its move:
+
+    | Move | Text |
+    | --- | --- |
+    | lift | `z lift 3.20 mm over max` |
+    | plunge | `z plunge 1.50 mm under min` |
+    | mesh walk on a curve | `z mesh 0.80 mm over max` |
+    | A's cable range | `a 410.0 past cable limit 360.0` |
+    | a blade's A turn | `a turn takes the blade tip past x` |
+  * The host: `Session.holdText`, the text of the refusal that started the
+    hold, set and cleared with `hold`. The demo's job line shows it.
 * **Files:** `data_plane.cpp`, `planner/queue.*`, `ops/mesh.*`;
   `web/src/link/session.ts`, `web/src/transport/sim.ts`, `web/demo/index.js`,
   `web/test/wire/link/job-session.test.ts`.
 * **Doc pages:** `system/jobs.md` (§1 range checks after preflight, §3 tool
   change, §4 checks on the curves, §7), `reference/host-api/session.md`.
 * **Checks:** `pio run -e pico`; `web/` checks. On the machine: Z zeroed at
-  the top, a one-layer job holds in `TOOL_WAIT` at the layer, `wclear z`,
+  the top, a one-layer job holds in `PAUSED` at the layer, `wclear z`,
   `wzero z` lower, Resume runs it.
 
 ### Status
