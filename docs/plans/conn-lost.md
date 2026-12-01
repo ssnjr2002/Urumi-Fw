@@ -1,6 +1,6 @@
 # Connection lost: a job reason, and reattaching by job id
 
-**Open.** Branches 1 and 2 are planned; neither has started.
+**Open.** Branch 1 is in Work; branch 2 is planned.
 
 Replaces the host watch's dry-queue pause ([host-watch.md](host-watch.md)).
 When the host goes away mid-job, the job holds at once in a new reason,
@@ -58,6 +58,24 @@ back.
   port stayed open. The host session does it itself: on `NACK_CONN_LOST` or
   a status showing `CONN_LOST`, it resends its `JOB_HDR`, then holds
   `paused`.
+* **Text commands in `CONN_LOST`:** reads, `cancel` and `abort` only.
+  Unlike `PAUSED`, no write commands (`wzero`, `wclear`, `set`, …): the
+  job's frames stay as they were until a host takes it back.
+* **A DTR loss in `PLACE` or `TOOL_WAIT`** leaves the reason, but latches:
+  those reasons refuse headers with `NACK_CONN_LOST` until a matching
+  `JOB_HDR` clears it, keeping the reason; the operator carries on. Without
+  this, a new session's `LAYER_HDR` could take over a `TOOL_WAIT` with no id
+  check. A silence there doesn't latch: nothing is cutting, and with the
+  port still open the next speaker is the same session.
+* **`NACK_CONN_LOST` says why and what to do,** for the session that
+  receives it: `port closed, reattach with JOB_HDR` or
+  `host beat timeout, reattach with JOB_HDR`.
+* **Implementation:** the loss raises the existing pause path
+  (`pauseRequested`, `follower.cpp`) with a `connLost` flag beside it;
+  `plannerLandPaused()` (`core0/planner/queue.cpp`) lands `CONN_LOST`
+  when it is set. A job already `PAUSED` changes reason on Core 0 under
+  `plannerLock`. `machineAtRest()`, `stepLive()` and `cancel` count
+  `CONN_LOST` as at rest; the resume-point check stays `PAUSED`-only.
 * **`pausereason` goes:** the reason says why the job is held. `get host`
   and `get dtrdrops` stay.
 * **New NACK codes:** `NACK_CONN_LOST` (0x19) and `NACK_JOB_MISMATCH` (0x1A).
