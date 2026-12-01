@@ -189,13 +189,26 @@ queued. Only the session that was refused knows, from its window. And in
     header from `PAUSED` already works this way.
   * **A loss in `PREFLIGHT` ends the job,** as a preflight refusal does:
     nothing has moved, and the host opens it again from the start.
-* **Files:** `src/rp2350/core0/data_plane.cpp` (`acceptToolHdr`,
+  * **Every tool change goes back to `PAUSED`** (Read phase), a new layer's
+    too, not `BUFFERING`. The resume header that leaves `TOOL_WAIT` is then
+    checked against the resume point as any resume is (`resumesAt`); with
+    the held header gone, `BUFFERING` would take a header naming any layer.
+    The step happens inside that header's handling: a matching header goes
+    on to `BUFFERING`, a wrong one is refused `NACK_NO_RESUME` and leaves the
+    job `PAUSED`.
+  * **The resume point and tool are set when the change starts,** not when
+    the `TOOL_HDR` is refused: with the ring still full the change is only
+    pending (`plannerHoldForTool`), the previous layer cuts on, and a pause
+    then takes it from the ring on the old tool. A new layer's resume runs
+    on the change's tool and head (`wantTool`, `wantHead`), not `curTool`.
+* **Files:** `src/rp2350/core0/data_plane.cpp` (`layerTool`,
   `acceptLayer`, the held layer), `src/rp2350/core0/planner/queue.cpp`
-  (`plannerExecPoint`, the resume point), `src/rp2350/core0/ops/` (the tool
-  change's entry, if the resume point is set there),
-  `src/rp2350/core0/host_watch.cpp` (`PREFLIGHT`).
-* **Docs:** `docs/system/jobs.md` §3, §5, §6; `docs/reference/packets.md`;
-  `docs/reference/commands.md` (`resume_layer`, `resume_record`).
+  (`plannerResumePoint`, `plannerExecPoint`, `plannerHoldForTool`),
+  `src/rp2350/core0/controller/seq/toolchange.cpp` (`backTo`, the resume
+  point at the start), `src/rp2350/core0/host_watch.cpp` (`PREFLIGHT`).
+* **Docs:** `docs/system/jobs.md` §3, §5, §6, §11 (`TOOL_WAIT` →
+  `PAUSED`); `docs/reference/packets.md`; `docs/reference/commands.md`
+  (`resume_layer`, `resume_record`).
 
 ## Branch 4: `feature/conn-lost-web`
 
