@@ -14,6 +14,11 @@ void controllerApplyDefaultMap() {
         machinePublish();                  // F_CONFIG, or IDLE after uncfg
         return;
     }
+    controllerSelectDefault();
+}
+
+void controllerSelectDefault() {
+    if (!machineCfgValid() || (machineFaults() & F_BUS)) return;
     // Quiet: nothing asked for this, so there is no command to answer. The
     // outcome is the state axesMapApply leaves behind. A wrong type in the
     // config is kept pending rather than refused, so it shows as NODE_FAULT.

@@ -323,7 +323,12 @@ RpcResult rpcNodeStatus(uint8_t cmd, uint8_t node, uint8_t arg, NodeStatus* out)
     if (r != RPC_OK) return r;
 
     if (!nodeStatusDecode(rep.payload, rep.len, out)) return RPC_BAD_REPLY;
+    if (cmd == CMD_MAKE_SAFE && node == s_laserNode) s_laser = LASER_OFF;
     return RPC_OK;
+}
+
+void rpcLaserSwept(void) {
+    if (s_laser == LASER_ON) s_laser = LASER_OFF;
 }
 
 RpcResult rpcSwitchGet(uint8_t node, uint8_t* level) {

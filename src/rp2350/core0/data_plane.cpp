@@ -259,8 +259,9 @@ static void acceptJobHdr() {
     if (!machineCfgValid()) { sendNack(MSEG_NACK_NO_CONFIG, "unconfigured"); return; }
     const MachineCfg& c = machineCfg();
     const CfgAxis* axes[2] = { &c.x, &c.y };
+    // By node, as Z below: the job selects for itself, so X and Y may be unmapped here.
     for (uint8_t k = 0; k < 2; k++)
-        if (!(axes_homed & (1u << k))) { sendNack(MSEG_NACK_NOT_HOMED, "%s", axisName(k)); return; }
+        if (!originValid(axes[k]->node.id)) { sendNack(MSEG_NACK_NOT_HOMED, "%s", axisName(k)); return; }
     // Placement parks every Z and points with the laser.
     for (uint8_t h = 0; h < c.headCount; h++) {
         const CfgNode& z = c.heads[h].z.node;

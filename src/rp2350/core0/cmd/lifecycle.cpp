@@ -14,6 +14,7 @@
 #include "../ops/machine.h"
 #include "../ops/sequence.h"
 #include "../ops/bus.h"
+#include "../controller/seq/controller.h"   // controllerSelectDefault
 #include "../config/machine_cfg.h"
 #include "../usb_protocol.h" // BUS_ADDR_MAX
 #include "../../ipc/shared_state.h"
@@ -35,8 +36,10 @@ bool cmdStop(const char*) {
 // excluded; an excluded node's slot stays fenced. Each
 // confirmation frees that node's slot and clears its fence. Refused, with the
 // unconfirmed ids, until all confirm; then the requests are forgotten, the
-// latch clears and the machine settles IDLE (or ALARM on a held fault),
-// unmapped, de-energised, un-homed. Refused until Core 1's sweep is done.
+// latch clears and the config's default selection is applied (the anchor,
+// laser on): IDLE (or ALARM on a held fault or a node that won't map),
+// de-energised, un-homed, work offsets kept. Refused until Core 1's sweep is
+// done.
 bool cmdUnstop(const char*) {
     if (!estopLatched() || !estopSwept) {
         Serial.println("err bad_state"); return true;
@@ -58,6 +61,7 @@ bool cmdUnstop(const char*) {
     slotMapForget();
     axesReqForget();
     estopClear();
+    controllerSelectDefault();
     Serial.println("ok");
     return true;
 }

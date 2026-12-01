@@ -6,6 +6,7 @@
 #include "../planner/queue.h"
 #include "hardware/sync.h"
 #include "../../ipc/core1_facts.h"
+#include "../../ipc/core1_rpc.h"     // rpcLaserSwept
 #include "../../ipc/shared_state.h"
 
 // A drain is stale if the ring took more since; a new one follows that. A
@@ -36,7 +37,7 @@ static void factsLost(void) {
 void observeTick(void) {
     for (Core1Fact f; (f = core1FactPop()) != FACT_NONE;) {
         switch (f) {
-            case FACT_ESTOP_SWEPT:  slotFencedPosClear(); break;
+            case FACT_ESTOP_SWEPT:  slotFencedPosClear(); rpcLaserSwept(); break;
             case FACT_RING_DRAINED: ringDrained(); break;
             case FACT_HELD:         held(); break;
             case FACT_TOOL_FAILED:  faultSet(F_TOOL); break;
