@@ -1,6 +1,6 @@
 # Machine fixes
 
-**Open.** Branches 1 and 2 are merged; branch 3 is planned.
+**Closed.** Every branch is merged.
 
 Small fixes and improvements found running the machine, one section per
 branch.
@@ -208,4 +208,19 @@ merged
 
 ### Status
 
-planned
+merged
+
+### Outcome
+
+* **Deviations:** the demo gained `wclear x y`, `wclear z` and `wclear`
+  buttons beside the `wzero` ones. X and Y reset one at a time through
+  `framesResetWorkAxis`; each reset moves `framesWorkXYResets`, so
+  placement drops `lastOff` after `wclear x` alone too. `framesWorkSet(k)`
+  reports any axis, Z as the Z head's. `controller.md` needed no change.
+* **On the machine:** over serial after `home`, with head 0 selected:
+  `wzero z` twice refused `err zero_already_set z` (also for `z_switch`),
+  `wclear z` then `wzero z` ok; the same for X; `wset x` over a set X ok;
+  bare `wzero` refused on a set X; `wclear z` with the anchor
+  `err no_head`. `wclear z` in TOOL_WAIT was checked in the simulator only,
+  not on the machine.
+* **Unblocks:** nothing; the plan is closed.
