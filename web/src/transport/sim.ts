@@ -686,7 +686,9 @@ export class SimTransport implements Transport {
             // leaves: to PAUSED, where it must name the resume point.
             const w = this.toolWant;
             const ready = !!w && this.mounted.get(w.head) === w.tool && this.zeroed.has(w.head);
-            if (m !== MAGIC_LAYER_HDR || this.job !== JobReason.TOOL_WAIT || !ready) return refuse(Nack.TOOL_CHANGE);
+            if (m !== MAGIC_LAYER_HDR || this.job !== JobReason.TOOL_WAIT || !ready) {
+                return refuse(Nack.TOOL_CHANGE, w ? this._notReady(w) : "");
+            }
             this.job = JobReason.PAUSED;
         } else if (this.checkTools && st === MachineState.JOB) {
             if (this.job === JobReason.PAUSED) this.heldLayer = null;
@@ -704,7 +706,7 @@ export class SimTransport implements Transport {
                 this.toolHead = want.head;
                 this.toolChangeAt = Date.now();
                 this.motion = [];
-                return refuse(Nack.TOOL_CHANGE);
+                return refuse(Nack.TOOL_CHANGE, this._notReady(want));
             }
         }
         if (st === MachineState.JOB && this.job === JobReason.PAUSED) this.heldLayer = null;
@@ -1406,6 +1408,13 @@ export class SimTransport implements Transport {
     private _resumeAt(): { layer: number; record: number } | null {
         const held = this.job === JobReason.PAUSED || this.job === JobReason.TOOL_CHANGE || this.job === JobReason.TOOL_WAIT;
         return this.context === MachineContext.JOB && held ? this.resumeAt : null;
+    }
+
+    /** Why `want`'s tool isn't ready, as the controller says it on NACK_TOOL_CHANGE. */
+    private _notReady(want: { head: number; tool: number }): string {
+        if (this.mounted.get(want.head) !== want.tool) return `tool ${want.tool} not on head ${want.head}, mount it`;
+        if (!this.zeroed.has(want.head)) return `head ${want.head} z not zeroed, wzero z`;
+        return "tool change not done";
     }
 
     /** Pause a cutting job; false if it isn't cutting. */

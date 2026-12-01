@@ -756,7 +756,13 @@ const HOLD_HINTS = {
     silent: 'no replies, resending',
     release: 'Execute next',
 };
-const holdHint = (held) => (held === 'place' ? placeHint() : HOLD_HINTS[held]);
+// The controller's refusal text says what to do; a tool hold is then resumed.
+function holdHint(held) {
+    if (held === 'place') return placeHint();
+    const text = session?.holdText;
+    if (!text) return HOLD_HINTS[held];
+    return held === 'tool' ? `${text}, then Resume` : text;
+}
 
 /** The layer and record the machine is on; done once everything is acked and the ring is dry. */
 function showJob() {
@@ -775,12 +781,14 @@ function showJob() {
 /** Redraw the status and the job line on each of the session's samples; log each change of hold. */
 async function watchJob() {
     let held = null;
+    let heldText = '';
     while (session && link && !link.closed) {
         showStatus(await link.freshStatus().catch(() => link.status));
         showJob();
         setJobButtons();
-        if (session && session.hold !== held) {
+        if (session && (session.hold !== held || session.holdText !== heldText)) {
             held = session.hold;
+            heldText = session.holdText;
             binOut(held ? `held: ${held} — ${holdHint(held)}` : 'running');
         }
     }

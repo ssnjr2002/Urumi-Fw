@@ -286,6 +286,7 @@ export class Session {
     private _staleStamp = 0; // status samples up to this stamp predate the last ACK or hold
     private _wakeResolve: (() => void) | null = null;
     private _held: Hold | null = null;
+    private _holdText = "";
     private _sent = 0;
     private _acked = 0;
     private _retries = 0;
@@ -321,6 +322,15 @@ export class Session {
         if (this._held) return this._held;
         return !this._ending && this._next <= this._base && this._job.waiting && atRest(this._status())
             ? "release" : null;
+    }
+
+    /**
+     * The controller's text for the refusal that started the hold, such as
+     * `z travel 3.20 mm over max, zero lower`; "" when the hold has none or
+     * there is no hold.
+     */
+    get holdText(): string {
+        return this._held ? this._holdText : "";
     }
 
     /** Every frame is acknowledged; the machine may still be cutting. */
@@ -458,8 +468,8 @@ export class Session {
         }
 
         // Each hold returns once it is left, else throws Ended.
-        const hold = async (h: Hold): Promise<void> => {
-            await this._hold(h);
+        const hold = async (h: Hold, text = ""): Promise<void> => {
+            await this._hold(h, text);
             lastProgress = monotonicNow();
         };
 
@@ -517,7 +527,7 @@ export class Session {
             if (this._ending) continue;
             const held = HOLD_NACKS[r];
             if (held) {
-                await hold(held);
+                await hold(held, resp.text);
                 continue;
             }
             if (r === Nack.CONN_LOST) {
@@ -631,9 +641,10 @@ export class Session {
      * layers; anything else is a lost job, and resending to it would be ACKed
      * as stale duplicates without running (a rebooted controller).
      */
-    private async _hold(h: Hold): Promise<void> {
+    private async _hold(h: Hold, text = ""): Promise<void> {
         this._answerResume(false);
         this._held = h;
+        this._holdText = text;
         this._go = false;
         this._pauseAsked = false;
         this._log(`hold ${h}`);
@@ -656,6 +667,7 @@ export class Session {
                 if (h === "silent" && st.reason === JobReason.PAUSED) {
                     h = "paused";
                     this._held = h;
+                    this._holdText = "";
                     this._go = false;
                     this._log("hold silent → paused");
                     await this._settle();

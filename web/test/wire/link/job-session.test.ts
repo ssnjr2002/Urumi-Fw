@@ -674,6 +674,7 @@ describe("wire/link/session: tool change", () => {
         await withLink(async (link) => {
             const { sess, done } = await start(link, 3);
             await until(() => sess.hold === "tool");
+            expect(sess.holdText).toBe("tool 1 not on head 0, mount it");
             await until(async () => (await link.freshStatus()).reason === JobReason.TOOL_WAIT);
             // Nothing is resent without the operator.
             const sent = sess.stats().sent;
@@ -685,10 +686,15 @@ describe("wire/link/session: tool change", () => {
             await until(() => sess.hold === "tool");
 
             expect(await link.commands().send("mount 0 1")).toBe("ok");
+            expect(await sess.resume()).toBe(false); // mounted, not zeroed
+            await until(() => sess.hold === "tool");
+            expect(sess.holdText).toBe("head 0 z not zeroed, wzero z");
+
             expect(await link.commands().send("wzero z")).toBe("ok");
             sess.resume();
             await until(() => atX(link, 3));
             expect(sess.hold).toBeNull();
+            expect(sess.holdText).toBe("");
             await sess.close();
             expect((await done).ok).toBe(true);
         }, { tools: {} });
