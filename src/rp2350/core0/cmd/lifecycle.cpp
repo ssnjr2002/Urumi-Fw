@@ -107,7 +107,7 @@ bool cmdCancel(const char*) {
     const uint32_t s = spin_lock_blocking(plannerLock);
     const uint8_t why = jobReason;
     const bool atRest = machineContext == CTX_JOB &&
-        (why == JOB_PAUSED || why == JOB_CONN_LOST || why == JOB_BUFFERING || why == JOB_PREFLIGHT || why == JOB_PLACE ||
+        (why == JOB_PAUSED || why == JOB_BUFFERING || why == JOB_PREFLIGHT || why == JOB_PLACE ||
          (why == JOB_TOOL_WAIT && !plannerActive && plannerRing.count() == 0));
     if (atRest) {
         const planner::Pos at = plannerExec.position();

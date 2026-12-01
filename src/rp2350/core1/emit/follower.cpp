@@ -85,7 +85,7 @@ static bool __time_critical_func(bufferDone)() {
 }
 
 // A pause at rest: keep where the job stopped (jobResume), drop the ring and
-// stay in JOB.HOLDING; Core 0 lifts and lands PAUSED, or CONN_LOST (FACT_HELD). The host
+// stay in JOB.HOLDING; Core 0 lifts and lands PAUSED (FACT_HELD). The host
 // resends from there. A dry ring resumes at the end of the last curve cut,
 // else at the next record. Under the lock.
 static void __time_critical_func(landHeld)() {

@@ -72,7 +72,6 @@ enum JobReason : uint8_t {
     JOB_DWELL       = 7, // at rest before a plunge, the tool off until its duty resets
     JOB_PREFLIGHT   = 8, // JOB_HDR taken, waiting on its TOOL_HDRs; nothing moves
     JOB_PLACE       = 9, // the operator aligns the material to the dot; `place ok` leaves
-    JOB_CONN_LOST   = 10, // as PAUSED, held for a lost host; the job's JOB_HDR or `cancel`
 };
 
 // Why we are in STATE_PROBING (docs/tool_probe.md §5.2). Activity, plus the one
@@ -189,17 +188,14 @@ extern volatile uint16_t nodeEnabled;
 // Inter-core request flags: Core 0 records intent, Core 1 enacts the state
 // transition.
 //   pauseRequested — operator `pause`, or a lost host; Core 1 holds and lands
-//     JOB.PAUSED, or JOB.CONN_LOST with connLost.
+//     JOB.PAUSED.
 //   abortRequested — host `ABORT` or a jog stop; Core 1 brakes, drops the
 //     ring with position intact, and clears it. Not resumable.
 //   toolChangePending — a layer header wants a tool change once the job's ring
 //     runs dry; Core 1 lands JOB.TOOL_CHANGE instead of BUFFERING there.
-//   connLost — the hold under way is for a lost host (core0/host_watch.cpp):
-//     it lands JOB.CONN_LOST.
 extern volatile bool    pauseRequested;
 extern volatile bool    abortRequested;
 extern volatile bool    toolChangePending;
-extern volatile bool    connLost;
 
 // ─── Planner motion (docs/plans/pico-planner.md) ──────────────────────────────
 // One lib/planner ring and its executor, shared by both cores: Core 0 pushes

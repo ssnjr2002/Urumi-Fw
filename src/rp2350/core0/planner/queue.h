@@ -124,8 +124,7 @@ bool plannerQueueLift(uint8_t why);
 // plunge do not fit Z's soft range or the ring; the fault aborts the job.
 void plannerDutyLift();
 
-// A held job at rest, its ring empty: land JOB.PAUSED, or JOB.CONN_LOST with
-// connLost. False otherwise.
+// A held job at rest, its ring empty: land JOB.PAUSED. False otherwise.
 bool plannerLandPaused();
 
 // Forget an open contour: seqreset, abort, soft reset.

@@ -13,6 +13,7 @@
 #include "controller/cmd/table.h"
 #include "config/machine_cfg.h"
 #include "ops/machine.h"
+#include "host_watch.h"
 #include <string.h>
 
 // Order is irrelevant: the match is the whole command word, so no row can
@@ -141,6 +142,13 @@ bool handleCommand(const String& input) {
     while (*args == ' ') args++;           // already positioned -- no offsets
 
     if (!((c->kind & K_BARE_READ) && *args == '\0')) {
+        // A job whose session is closed waits for its host: reads, `stop` and
+        // `cancel` only.
+        const uint8_t k = K_KIND(c->kind);
+        if (hostWatchLost() && k != K_ANY && k != K_READ && c->fn != cmdCancel) {
+            Serial.println("err host_lost");
+            return true;
+        }
         if (const char* why = machineAdmit(c->kind)) {
             Serial.printf("err %s\n", why);
             return true;

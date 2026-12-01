@@ -14,22 +14,15 @@ static uint32_t    dtrDrops = 0;
 static uint32_t    heardMs  = 0;
 static bool        armedWas = false;
 static uint32_t    armedMs  = 0;
-static bool        dtrHeld  = false;   // DTR fell in this job, not reattached
-static bool        lost     = false;
-static const char* lostWhy  = nullptr; // set once the job is held or latched
+static const char* lostWhy  = nullptr;   // set while the session is closed
 
-// Heard now ends a silence in the same pass, so a `get host` reads the host that
-// asked. A DTR loss stands: the speaker is a new session.
-void hostWatchHeard(void) {
-    heardMs = millis();
-    if (!dtrHeld) lost = false;
-}
+void hostWatchHeard(void) { heardMs = millis(); }
 
-// The reasons a lost host holds: the job has a resume point to come back to.
-// BUFFERING before the first layer has none, and nothing to cut.
-static bool resumable(uint8_t why) {
-    return why == JOB_RUNNING || why == JOB_DWELL || why == JOB_HOLDING ||
-           why == JOB_PAUSED || (why == JOB_BUFFERING && plannerLayerOpened());
+// The stages that cut, or wait on the host's records to: silence closes the
+// session only in these, and a closed session pauses them.
+static bool cutting(uint8_t why) {
+    return why == JOB_RUNNING || why == JOB_DWELL ||
+           (why == JOB_BUFFERING && plannerLayerOpened());
 }
 
 void hostWatchTick(void) {
@@ -44,43 +37,25 @@ void hostWatchTick(void) {
     const bool armed = machineContext == CTX_JOB;
     if (armed && !armedWas) armedMs = now;
     armedWas = armed;
-    if (!armed) {
-        dtrHeld = lost = false;
-        lostWhy = nullptr;
-        connLost = false;
-        return;
-    }
-    if (!dtr) dtrHeld = true;
-    const uint32_t quiet = now - heardMs < now - armedMs ? now - heardMs : now - armedMs;
-    const bool silent = quiet > HOST_TIMEOUT_MS;
-    lost = dtrHeld || silent;
-    if (dtrHeld && !lostWhy) lostWhy = kPortClosed;
+    if (!armed) { lostWhy = nullptr; return; }
 
     const uint8_t why = jobReason;
-    if (!lost || !resumable(why)) return;
-    if (!lostWhy) lostWhy = kTimeout;
-    if (why == JOB_PAUSED) {
-        plannerJobSwap(JOB_PAUSED, JOB_CONN_LOST);
-    } else {
-        connLost = true;
-        __dmb();
-        // A hold already under way lands CONN_LOST; a late block's hold buffers
-        // again, and is held from there.
-        if (why != JOB_HOLDING) pauseRequested = true;
+    if (!lostWhy) {
+        const uint32_t quiet = now - heardMs < now - armedMs ? now - heardMs : now - armedMs;
+        if (!dtr) lostWhy = kPortClosed;
+        else if (quiet > HOST_TIMEOUT_MS && cutting(why)) lostWhy = kTimeout;
     }
+    // Every pass: a late block's hold buffers again and is paused from there.
+    // A move, or a stage at rest, is left as it is.
+    if (lostWhy && cutting(why) && !pauseRequested) pauseRequested = true;
 }
 
-bool hostWatchLost(void) { return lost; }
+bool hostWatchLost(void) { return lostWhy != nullptr; }
 
-const char* hostWatchRefusal(void) {
-    if (machineContext != CTX_JOB) return nullptr;
-    return jobReason == JOB_CONN_LOST || dtrHeld ? lostWhy : nullptr;
-}
+const char* hostWatchRefusal(void) { return lostWhy; }
 
 void hostWatchReattached(void) {
-    dtrHeld = lost = false;
     lostWhy = nullptr;
-    connLost = false;
     heardMs = millis();
 }
 

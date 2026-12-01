@@ -158,16 +158,13 @@ static uint8_t stateOf(uint16_t faults) {
 uint8_t machineView(void) { return stateOf(machineFaults()); }
 
 static bool jobPaused(void) { return machineContext == CTX_JOB && jobReason == JOB_PAUSED; }
-static bool jobHeld(void) {
-    return machineContext == CTX_JOB && (jobReason == JOB_PAUSED || jobReason == JOB_CONN_LOST);
-}
 
 static bool estopUnswept(void) { return latched && !estopSwept; }
 
 // A paused job's ring is parked, not moving.
 static bool stepLive(void) {
     const uint8_t step = machineStep();
-    return step == STEP_LEGS || (step == STEP_RING && !jobHeld());
+    return step == STEP_LEGS || (step == STEP_RING && !jobPaused());
 }
 
 bool machineMoving(void) { return stepLive() || sequenceLive(); }
@@ -176,7 +173,7 @@ bool machineJobAborting(void) { return jobAborted; }
 
 bool machineAtRest(void) {
     return !estopUnswept() && !stepLive() && !sequenceLive() &&
-           (machineContext == CTX_IDLE || jobHeld());
+           (machineContext == CTX_IDLE || jobPaused());
 }
 
 bool machineBusFree(void) {

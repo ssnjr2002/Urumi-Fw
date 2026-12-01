@@ -180,6 +180,7 @@
 #define STATUS_RSP_SIZE  39
 #define STATUS_FLAG_BUSY   0x01
 #define STATUS_FLAG_PLACED 0x02
+#define STATUS_FLAG_HOST_LOST 0x04   // the job's session is closed; its JOB_HDR reattaches
 
 // Binary `seqreset`: one byte, zeroes expectedSeq, replies ACK(0).
 // The text command sits on the critical path of every stream start — the one
@@ -290,9 +291,8 @@
 // whose head won't select (`head 1 not selected: node 5 timeout`), or a jog on
 // an axis with no mapped node.
 #define MSEG_NACK_AXIS_UNAVAILABLE 0x18
-// A record while the host is lost: in JOB.CONN_LOST, or after the port closed
-// mid-job. Only the job's own JOB_HDR is taken; the text says why and to
-// reattach.
+// A record while the job's session is closed (STATUS_FLAG_HOST_LOST). Only
+// the job's own JOB_HDR is taken; the text says why and to reattach.
 #define MSEG_NACK_CONN_LOST    0x19
 // A reattaching JOB_HDR whose id isn't the open job's. The text gives the id.
 #define MSEG_NACK_JOB_MISMATCH 0x1A

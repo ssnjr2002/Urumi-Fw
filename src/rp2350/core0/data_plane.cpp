@@ -178,7 +178,7 @@ static void feedPacket(uint8_t b) {
         return;
     }
 
-    // A lost host's job takes nothing until its own JOB_HDR reattaches it.
+    // A closed session takes nothing until the job's own JOB_HDR reattaches it.
     if (const char* why = hostWatchRefusal()) {
         if (pktBuf[0] != JOB_HDR_MAGIC) { sendNack(MSEG_NACK_CONN_LOST, "%s", why); return; }
         if (pktBuf[BEZIER_SEQ_OFFSET] != expectedSeq) { flushAck(); return; }
@@ -269,13 +269,12 @@ static uint32_t hdrId() {
     return (uint32_t)pktBuf[3] | (uint32_t)pktBuf[4] << 8 | (uint32_t)pktBuf[5] << 16 | (uint32_t)pktBuf[6] << 24;
 }
 
-// The open job's JOB_HDR again, after the host was lost: a CONN_LOST job lands
-// PAUSED for the host to resume; a latch in PLACE or TOOL_WAIT keeps its reason.
-// Nothing of the opening runs.
+// The open job's JOB_HDR again, after its session closed: the session opens
+// and the job stays where it is, mid-move included. Nothing of the opening
+// runs.
 static void reattach() {
     const uint32_t id = hdrId();
     if (id != jobId) { sendNack(MSEG_NACK_JOB_MISMATCH, "%08lx", (unsigned long)id); return; }
-    plannerJobSwap(JOB_CONN_LOST, JOB_PAUSED);
     hostWatchReattached();
     expectedSeq++;
     markAck();
