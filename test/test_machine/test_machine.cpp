@@ -45,6 +45,7 @@ void reset() {
 }  // namespace
 
 bool busDegraded(void)        { return degraded; }
+void nodeflashClose(bool)     {}
 bool machineCfgBlocking()     { return blocking; }
 bool slotMapComplete(void)    { return complete; }
 bool runnerLive(void)         { return legsLive; }

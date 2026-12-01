@@ -82,6 +82,7 @@ const int8_t NONE[4] = { 0, 0, 0, 0 };
 bool machineCfgValid()               { return cfgValid; }
 const MachineCfg& machineCfg()       { return cfg; }
 const CfgAxis* framesAxis(uint8_t k) { return hasAxis[k] ? &axes[k] : nullptr; }
+uint8_t axisNode(uint8_t k)          { return k; }   // every axis selected
 bool configAxisRange(const CfgAxis& a, float* l, float* h) {
     const int k = (int)(&a - axes);
     if (hi[k] < lo[k]) return false;
