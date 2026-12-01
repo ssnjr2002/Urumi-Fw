@@ -19,9 +19,11 @@ anchor selected is refused `NO_CONFIG`, which names the wrong cause.
 
 ## Decisions
 
-* The laser shows the anchor is selected. `stop` turns it off; whatever
-  selects the anchor turns it on.
-* `unstop` ends by applying the default map: the anchor with a laser,
+* The laser shows the anchor is selected. Whatever selects the anchor
+  turns it on. Make-safe turns it off on the laser's node, so the e-stop
+  sweep, `unstop` and `makesafe` all leave it off.
+* `unstop` ends by selecting the anchor, without `framesReset`, so the
+  work zero survives: the anchor with a laser,
   `defaultHead` without. A node that won't map leaves ALARM `F_UNMAPPED`, as
   at boot.
 * A job selects for itself and never needs a selection beforehand:
@@ -31,7 +33,7 @@ anchor selected is refused `NO_CONFIG`, which names the wrong cause.
 * `TOOL_UNAVAILABLE` stays for what config or bus rules out (no head, no A,
   power or laser node down or excluded). `AXIS_UNAVAILABLE` is for an axis
   that can't be controlled now: a head that won't select, a jog on an axis
-  the selection lacks.
+  with no mapped node (X and Y included).
 
 ## Branch 1: `fix/estop-selection`
 
@@ -44,32 +46,37 @@ anchor selected is refused `NO_CONFIG`, which names the wrong cause.
      Used by `cmdSelect`, placement's `selectPointer`
      ([seq/place.cpp:96](../../src/rp2350/core0/controller/seq/place.cpp)) and
      `controllerApplyDefaultMap`
-     ([seq/controller.cpp:11](../../src/rp2350/core0/controller/seq/controller.cpp)).
-  2. `fix`: `cmdStop` turns the laser off; `cmdUnstop` ends with the default
-     map ([cmd/lifecycle.cpp](../../src/rp2350/core0/cmd/lifecycle.cpp)).
-  3. `fix`: `JOB_HDR` checks X and Y homed with `originValid` on their nodes,
+     ([seq/controller.cpp:11](../../src/rp2350/core0/controller/seq/controller.cpp)),
+     which keeps its `framesReset` first.
+  2. `fix(node)`: `node_make_safe` turns the laser off on a `NODE_HAS_LASER`
+     node ([dispatch.cpp:50](../../src/node/dispatch.cpp)). The sweep already
+     make-safes every node; its `board_safe_pins` sets only the stepper pins.
+  3. `fix`: `cmdUnstop` ends with `axesSelectAnchor`
+     ([cmd/lifecycle.cpp](../../src/rp2350/core0/cmd/lifecycle.cpp)).
+  4. `fix`: `JOB_HDR` checks X and Y homed with `originValid` on their nodes,
      as Z already is ([data_plane.cpp:259-268](../../src/rp2350/core0/data_plane.cpp)).
-  4. `feat(wire)`: `AXIS_UNAVAILABLE` 0x18. `LAYER_HDR`'s failed head select
+  5. `feat(wire)`: `AXIS_UNAVAILABLE` 0x18. `LAYER_HDR`'s failed head select
      ([data_plane.cpp:448-451](../../src/rp2350/core0/data_plane.cpp)) sends
      `head N not selected: <why>`; CJOG on an axis the selection lacks
-     ([ops/cjog.cpp:66-67](../../src/rp2350/core0/ops/cjog.cpp)) sends
+     ([ops/cjog.cpp:66-67](../../src/rp2350/core0/ops/cjog.cpp)), checked by
+     its mapped node since `framesAxis` returns X and Y unmapped, sends
      `axis not available for the selection`. Host: `web/src/packets/nack.ts`.
-* **Files:** `src/rp2350/core0/ops/axes_map.*`, `ops/frames.*`,
+* **Files:** `src/node/dispatch.cpp`, `src/rp2350/core0/ops/axes_map.*`, `ops/frames.*`,
   `controller/cmd/frames.cpp`, `controller/seq/place.cpp`,
   `controller/seq/controller.cpp`, `cmd/lifecycle.cpp`, `data_plane.cpp`,
   `ops/cjog.cpp`, `usb_protocol.h`, `web/src/packets/nack.ts`.
 * **Doc pages:** `reference/packets.md`, `reference/host-api/packets.md`,
   `reference/commands.md` (`stop`, `unstop`, `select`), `system/jobs.md`,
   `system/controller.md`, `system/wire.md`.
-* **Open:** check that X and Y each have one configured node before relying
-  on `originValid`; whether the demo ends a job on `AXIS_UNAVAILABLE` as it
+* **Open:** whether the demo ends a job on `AXIS_UNAVAILABLE` as it
   does on `TOOL_UNAVAILABLE`.
-* **Checks:** `pio run -e pico`; `pnpm typecheck`, `pnpm lint`, `pnpm test`
-  in `web/`. On the machine: `stop`, `unstop` shows the anchor with the
+* **Checks:** `pio run -e pico`, `pio run -e node3`; `pnpm typecheck`, `pnpm lint`, `pnpm test`
+  in `web/`. On the machine, node 3 flashed over the bus: `stop` turns the
+  laser off, `unstop` shows the anchor with the
   laser on, a job starts without a `select`.
 
 ### Status
 
-Planned.
+In progress.
 
 ### Outcome
