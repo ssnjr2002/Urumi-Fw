@@ -1,9 +1,9 @@
 # Jobs
 
-**Checked against `821fac6`.** To see what may have changed since:
+**Checked against `6a2d21e`.** To see what may have changed since:
 
 ```bash
-git diff 821fac6 -- src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
+git diff 6a2d21e -- src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
 ```
 
 Commands, replies and code names are written as the
@@ -67,8 +67,8 @@ itself:
 
 * **Is the machine free and configured?** It must be idle, with a valid
   config loaded.
-* **Does the machine know where it is?** X, Y and every head's Z must have
-  been homed. This is checked by node, whatever is selected: the job
+* **Does the machine know where it is?** X, Y and the Z of every head whose
+  node is on the bus must have been homed. This is checked by node, whatever is selected: the job
   selects for itself. Without that, a position on the bed means nothing.
 * **Are the soft limits on for X and Y?** Soft limits are the edges of the
   travel the controller allows. The fit check below needs them: without
@@ -156,9 +156,12 @@ the controller checks again against where it actually went:
 
 | Frame | Possible refusals |
 | --- | --- |
-| `JOB_HDR` | `BAD_STATE`, `NOT_HOMED`, `TOOL_UNAVAILABLE`, `OUT_OF_RANGE` (soft limits off), `JOB` (bad version or tool count) |
-| `TOOL_HDR` | `TOOL_UNKNOWN`, `JOB` (named twice), `TOOL_UNAVAILABLE`, `NOT_HOMED`, `OUT_OF_RANGE` |
-| `LAYER_HDR`, `BEZIER` before preflight ends | `JOB` |
+| `JOB_HDR` | `BAD_STATE` (not idle), `NO_CONFIG` (no config, or soft limits off), `NOT_HOMED`, `TOOL_UNAVAILABLE` (the laser's node), `BAD_FIELD` (bad version or tool count), `BUSY` (a jog still holds the planner) |
+| `TOOL_HDR` | `TOOL_UNKNOWN`, `TOOL_LIST` (named twice), `TOOL_UNAVAILABLE`, `NOT_HOMED`, `OUT_OF_RANGE`, `BAD_FIELD` (a bad box) |
+| `LAYER_HDR`, `BEZIER` before preflight ends | `ORDER` |
+
+Each refusal that ends the job carries a short text naming the check that
+failed, such as `head 1 z` or `x high, tool 2`.
 
 The code: `acceptJobHdr()` and `preflightTool()` in `data_plane.cpp`;
 `layerOrigins()` and `layerOriginsNarrow()` in `ops/layer.cpp`.
@@ -620,6 +623,7 @@ status requests, so it can see when the controller is ready again.
 | `paused` | the controller refused a record with `NACK_PAUSED`, or the host itself paused, or the status shows `PAUSED` | the host calls `resume()`: the session restarts the stream at the resume point the status reports |
 | `refused` | a resume header didn't match the resume point (`NACK_NO_RESUME`) | as `paused` |
 | `tool` | `NACK_TOOL_CHANGE` | once the controller is in `TOOL_WAIT`, the host calls `resume()` and the header is sent again |
+| `release` | manual mode: the next layer waits for the host | the host calls `release()` |
 | `silent` | no reply for 3 seconds | the session resends straight away; if the status shows `PAUSED` (the controller lost the host meanwhile) it holds `paused` instead |
 
 Its timers run on a dedicated Worker in a browser, so a tab in the
