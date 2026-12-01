@@ -8,10 +8,10 @@ its frames, a `Session` sends them and follows the job until it closes.
 import { Link, JobSource } from "urumi-host/link";
 ```
 
-**Checked against `f5fdc2d`.** To see what may have changed since:
+**Checked against `a85d79b`.** To see what may have changed since:
 
 ```bash
-git diff f5fdc2d -- web/src/link/session.ts
+git diff a85d79b -- web/src/link/session.ts
 ```
 
 | Name | Kind |
@@ -101,7 +101,7 @@ type Hold = "place" | "tool" | "paused" | "refused" | "silent" | "release"
 | Hold | Starts when | Leave by |
 |---|---|---|
 | `place` | the job's headers are taken; the controller is in `PLACE` | `place set`, then `place ok` ([commands.md](../commands.md)); the session sees `BUFFERING` |
-| `tool` | a layer needs another tool (`Nack.TOOL_CHANGE`) | mount and zero once the controller is in `TOOL_WAIT`, then [`resume()`](#sessionresume) |
+| `tool` | a layer needs another tool (`Nack.TOOL_CHANGE`) | mount and zero once the controller is in `TOOL_WAIT`, then [`resume()`](#sessionresume) from the resume point |
 | `paused` | `Nack.PAUSED`, a [`pause()`](#sessionpause), or the status shows `PAUSED` | `resume()` |
 | `refused` | a resume's layer header didn't name the resume point (`Nack.NO_RESUME`) | `resume()` to retry |
 | `silent` | no replies for 3 s | nothing: the session resends by itself, and turns to `paused` if the status shows it |
@@ -115,7 +115,7 @@ Whatever the session isn't holding for, the status says:
 
 | Method | |
 |---|---|
-| [`run()`](#sessionrun) | send the job, or take over a paused one; resolve when it closes |
+| [`run()`](#sessionrun) | send the job, or reattach to one whose host was lost; resolve when it closes |
 | [`resume()`](#sessionresume) | leave a `paused`, `refused` or `tool` hold |
 | [`pause()`](#sessionpause) | pause the job |
 | [`close()`](#sessionclose) | close a job at rest |
@@ -129,13 +129,18 @@ Asks the controller first, then:
 | The controller is | `run()` |
 |---|---|
 | idle | resets the seq and sends the job |
-| in a job with the source's `jobId`, paused or on its way to the pause | holds `paused`; `resume()` carries on from where the controller stopped |
-| in a job with another id | fails with `job-mismatch`, having sent nothing |
+| in a job whose host was lost (`status.hostLost`) | reattaches: `SEQRESET`, then the source's job header, which the controller checks against the job's id. Then it follows the job's stage: holds `place`, `tool` or `paused`, or sends the layers if none has started |
+| in a job with another id, host lost | fails with `Nack.JOB_MISMATCH`, having sent only the job header |
+| in a job whose session is still open | fails with `job-held`, having sent nothing |
 
 It follows the job through its holds and resolves only when the job
-leaves the controller. If the link closes first, `run()` rejects with
-"the link closed" and the job stays open on the controller, which pauses
-it once the host has been silent for `HOST_TIMEOUT_MS`.
+leaves the controller. If the controller closes the session while it
+sends (`Nack.CONN_LOST`, after the host went quiet), it reattaches the same
+way and holds as the stage says.
+
+If the link closes first, `run()` rejects with "the link closed" and the
+job stays open on the controller, which closes its session and pauses it
+if it was cutting.
 
 **Syntax**
 
@@ -156,8 +161,8 @@ const r = await session.run();
 if (!r.ok) show(r.fatal!.by === "host" ? r.fatal!.why : `${names.nack(r.fatal!.nack)} ${r.fatal!.text}`);
 ```
 
-Coming back to a paused job after a reload: build the same layers again
-and run a new session. The ids match, so it takes the job over.
+Coming back to a job after a reload: build the same layers again and run
+a new session. The ids match, so it reattaches.
 
 ```ts
 const session = link.session(new JobSource(job.layers));
@@ -168,9 +173,9 @@ await ended;
 
 ### `Session.resume()`
 
-Leaves a hold: `paused` or `refused` from the status's resume point,
-`tool` by resending the refused layer. The controller checks again, and
-may refuse.
+Leaves a `paused`, `refused` or `tool` hold from the status's resume
+point, reattaching first if the controller lost the host during the hold.
+The controller checks again, and may refuse.
 
 **Syntax**
 
@@ -184,7 +189,7 @@ Resolves once the controller has answered the first frame resent: true if
 it took it, false if it refused it and the session holds again. Also false
 at once if the session isn't held `paused`, `refused` or `tool`, if the
 controller isn't in `JOB` (a jog or probe inside the job), or if a `tool`
-hold isn't yet in `TOOL_WAIT`; and false if the session ends first.
+hold is still in `TOOL_CHANGE`; and false if the session ends first.
 
 **Example**
 
@@ -276,16 +281,16 @@ Why a session failed: the controller refused the job, or the host gave up.
 ```ts
 type Fatal =
     | { by: "controller"; nack: Nack; text: string }
-    | { by: "host"; why: "stall" | "crc-limit" | "job-lost" | "job-mismatch" }
+    | { by: "host"; why: "stall" | "crc-limit" | "job-lost" | "job-held" }
 ```
 
 | `by` | Field | Means |
 |---|---|---|
-| `controller` | `nack` | the [`Nack`](packets.md#nack) code, named by [`names.nack()`](packets.md#names): any refusal the session neither resends nor holds on, a code this build doesn't know included (`BAD_CURVE`, `OUT_OF_RANGE`, `ORDER`, `BAD_FIELD`, `NOT_HOMED` …) |
+| `controller` | `nack` | the [`Nack`](packets.md#nack) code, named by [`names.nack()`](packets.md#names): any refusal the session neither resends, holds on nor reattaches on, a code this build doesn't know included (`BAD_CURVE`, `OUT_OF_RANGE`, `ORDER`, `BAD_FIELD`, `NOT_HOMED`, `JOB_MISMATCH` for a reattach with another job …) |
 | | `text` | the check that failed, in words, such as `"y high, tool 1"`. For display: match `nack`, never the words. |
 | `host` | `why: "stall"` | no reply for too long, outside a job hold |
 | | `why: "crc-limit"` | too many `Nack.CRC`: the line is bad |
 | | `why: "job-lost"` | the job left the controller without `close()` or `abort()`: a reboot, or a `cancel` from elsewhere while sending |
-| | `why: "job-mismatch"` | the controller is in a job with another id |
+| | `why: "job-held"` | `run()` found a job open whose session is still open: another host holds it |
 
 None of these cross the wire; the host's reasons are the session's own.

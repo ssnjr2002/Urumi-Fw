@@ -14,10 +14,10 @@ does.
 import { packLayerHdr, crc8, MachineState, Nack, names } from "urumi-host/packets";
 ```
 
-**Checked against `83966dd`.** To see what may have changed since:
+**Checked against `a85d79b`.** To see what may have changed since:
 
 ```bash
-git diff 83966dd -- web/src/packets/
+git diff a85d79b -- web/src/packets/
 ```
 
 Every encoder returns one whole record, ending in its CRC8. A record that
@@ -186,6 +186,7 @@ source can't carry is `undefined`, never zero.
 | `bufCount` | `number` | blocks queued |
 | `busy` | `boolean` | a step or sequence runs: a command that needs nothing running is refused `busy`. `false` in a paused job. |
 | `placed` | `boolean` | the job is in PLACE with `place set` standing, until `place ok` or the job leaves PLACE |
+| `hostLost` | `boolean` | the job's session is closed: the controller lost its host, and takes records again only after a reattach. `undefined` outside a job from `get` (`host`, inverted). |
 | `selection` | `number` | the controlled head, or a `Selection` value |
 | `tools` | `number[]` | the tool id on each head, 0 for none |
 | `nodeHomed`, `nodeEnabled` | `number` | bit n = bus node n |
@@ -357,8 +358,10 @@ fix, and a code the session waits out needs none.
 | `BAD_FIELD` | `0x15` | yes | a field out of range or malformed | both | ends |
 | `NO_RESUME` | `0x16` | no | a resume header off the resume point; the status has the point | stream | holds |
 | `AXIS_UNAVAILABLE` | `0x18` | yes | an axis it needs can't be put under control now: the layer's head won't select, or the jog's axis isn't in the selection | both | ends |
+| `CONN_LOST` | `0x19` | yes | the job's session is closed (`MachineStatus.hostLost`); the text says why | stream | reattaches |
+| `JOB_MISMATCH` | `0x1A` | yes | a reattaching `JOB_HDR` named another job; the text is the id sent | stream | ends |
 
-`0x03`, `0x05`, `0x09` and `0x0E` are unused. A refused jog doesn't
+`0x03`, `0x05`, `0x09`, `0x0E` and `0x17` are unused. A refused jog doesn't
 start, whatever its code, and a `JOG_NACK` never carries text.
 
 # Names

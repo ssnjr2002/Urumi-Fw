@@ -1,9 +1,9 @@
 # Jobs
 
-**Checked against `4bd53c1`.** To see what may have changed since:
+**Checked against `a85d79b`.** To see what may have changed since:
 
 ```bash
-git diff 4bd53c1 -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
+git diff a85d79b -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
 ```
 
 Commands, replies and code names are written as the
@@ -659,27 +659,43 @@ status requests, so it can see when the controller is ready again.
 | `place` | preflight accepted; the operator is placing | the status shows `BUFFERING`, after `place ok` |
 | `paused` | the controller refused a record with `NACK_PAUSED`, or the host itself paused, or the status shows `PAUSED` | the host calls `resume()`: the session restarts the stream at the resume point the status reports |
 | `refused` | a resume header didn't match the resume point (`NACK_NO_RESUME`) | as `paused` |
-| `tool` | `NACK_TOOL_CHANGE` | once the controller is in `TOOL_WAIT`, the host calls `resume()` and the header is sent again |
+| `tool` | `NACK_TOOL_CHANGE` | once the controller is in `TOOL_WAIT` (or `PAUSED`), the host calls `resume()`: as `paused`, from the resume point |
 | `release` | manual mode: the next layer waits for the host | the host calls `release()` |
 | `silent` | no reply for 3 seconds | the session resends straight away; if the status shows `PAUSED` (the controller lost the host meanwhile) it holds `paused` instead |
+
+A hold's `resume()` restarts the stream behind a fresh seq; if the
+controller lost the host during the hold (the status's host-lost flag),
+it reattaches first.
 
 Its timers run on a dedicated Worker in a browser, so a tab in the
 background keeps polling every 100 ms instead of being slowed to once a
 second or worse, which the controller would take for a lost host.
 
-### Coming back to a paused job
+### Reattaching
 
-When the host has gone away and come back, for example after the tab
-crashed or the cable was pulled, the controller has paused the job (§6). A
-new session for the same job takes it over: `run()` finds a job open on
-the controller and, instead of opening one, checks that the controller is in a job on one of the source's
-layers, and that `get jobid` reports the source's job id. A job still
-cutting is waited on until it lands `PAUSED`, which it does once the queue
-runs dry, since the controller holds the loss of a closed port. Then it
-holds `paused`, and `resume()` carries on from the controller's resume point
-as after any pause. If any check fails it stops with `job-mismatch`,
-having sent nothing but status requests and `get jobid`, so a different job
-file can't be resumed onto the cut.
+When the controller loses the host (§6), it closes the job's session and
+refuses every record with `NACK_CONN_LOST` until it is reattached. The
+session reattaches in two cases, by one path: a `SEQRESET`, then the job's
+own header, which the controller checks against the open job's id.
+
+* **Taking over.** A new session for the same job, after the tab crashed or
+  the cable was pulled, finds a job open when `run()` starts. If the
+  status's host-lost flag is set, it reattaches; if not, another session
+  still holds the job, and it stops with `job-held`, having sent nothing.
+* **Meeting `NACK_CONN_LOST`** while sending, after the controller heard
+  nothing from a session still running (a host that slept). The session
+  lets the replies in flight land, then reattaches.
+
+A job with another id is refused with `NACK_JOB_MISMATCH`, and the session
+stops on it like any refusal, having sent only the header; the job stays
+held for its own host, so a different job file can't be resumed onto the
+cut.
+
+Once reattached, the session follows the job's stage: it holds `place` in
+placement, `tool` in a tool change, and `paused` in a pause or a move
+landing in one; a job placed but with no layer yet gets its layers from the
+first. Every hold is left from the resume point the controller reports, so
+a session that took over carries on exactly as the one that was lost.
 
 ### Ending
 
@@ -693,8 +709,8 @@ job to close.
 Some refusals mean the job itself is wrong, and resending won't help. The
 session stops with an error, the refusal's code and its text, for any
 refusal but the ones it resends (`NACK_CRC`, `NACK_FULL`, `NACK_BUSY`,
-`NACK_ABORTING`) or holds on (`NACK_PAUSED`, `NACK_TOOL_CHANGE`,
-`NACK_NO_RESUME`): a curve the controller won't take (`NACK_BAD_CURVE`), one
+`NACK_ABORTING`), holds on (`NACK_PAUSED`, `NACK_TOOL_CHANGE`,
+`NACK_NO_RESUME`) or reattaches on (`NACK_CONN_LOST`): a curve the controller won't take (`NACK_BAD_CURVE`), one
 out of range (`NACK_OUT_OF_RANGE`), a tool, field or order refusal, and a
 code it doesn't know. It also stops after too many corrupted packets in a
 row.
