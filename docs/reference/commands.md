@@ -4,10 +4,10 @@ Every text command the controller answers: every row of its command tables
 (`kCommands` and `kControllerCommands` in
 `src/rp2350/core0/control_plane.cpp`), and every key `get` reads.
 
-**Checked against `4bd53c1`.** To see what may have drifted since:
+**Checked against `dfa7237`.** To see what may have drifted since:
 
 ```bash
-git diff 4bd53c1 -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
+git diff dfa7237 -- src/rp2350/core0/control_plane.cpp src/rp2350/core0/cmd src/rp2350/core0/controller src/rp2350/core0/ops src/rp2350/core0/config/runtime_edit.cpp
 ```
 
 Strings are written as the [notation](../README.md#notation) says. Binary
@@ -137,6 +137,7 @@ flagged for it are admitted, and inside the node-flash context only `any`,
 | `probe` | also inside a probe session |
 | `tool wait` | also while a job waits for a tool, with nothing running and no e-stop latched |
 | `place` | also while a job is being placed, as for `tool wait` |
+| `paused` | also while a job is paused, as for `tool wait`; Resume brings the head back |
 | `bare read` | the form with no arguments is a read, admitted always |
 | `needs config` | `err unconfigured` without a valid config, before the kind |
 
@@ -1225,8 +1226,8 @@ of the two. At most 4 queued.
   `err usage`
 - `line`'s queue refusals
 
-**Runs:** `step`, `tool wait`, `place`; while placing, only X and Y and only
-before `place set`
+**Runs:** `step`, `tool wait`, `place`, `paused`; while placing, only X and Y
+and only before `place set`
 
 ### goto
 

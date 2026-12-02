@@ -5,10 +5,10 @@ records the host sends, the replies the controller sends back, and how the
 two share one serial stream with the text commands of
 [commands.md](commands.md).
 
-**Checked against `475a290`.** To see what may have drifted since:
+**Checked against `dfa7237`.** To see what may have drifted since:
 
 ```bash
-git diff 475a290 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
+git diff dfa7237 -- src/rp2350/core0/usb_protocol.h src/rp2350/core0/data_plane.cpp src/rp2350/core0/core0.cpp src/rp2350/core0/status.cpp src/rp2350/core0/ops/cjog.cpp web/src/packets web/src/link/demux.ts
 ```
 
 The controller's side is `src/rp2350/core0/usb_protocol.h`; the host's,
@@ -248,7 +248,7 @@ Starts a layer, held until its `TOOL_HDR`; or, in a paused job or one waiting in
 | `NACK_TOOL_UNKNOWN` | resuming, the current tool is no longer in the config |
 | `NACK_TOOL_UNAVAILABLE` | the head doesn't exist, or has no A for the tool |
 | `NACK_AXIS_UNAVAILABLE` | at rest, the head won't select: `head 1 not selected: <why>`, the why as `select` answers it |
-| `NACK_TOOL_CHANGE` | the layer's tool is not mounted and zeroed on its head, or its travel or cut height leaves Z's range from that zero (the mesh under its box included); the job holds for a change and the header is not taken. In `TOOL_WAIT`, the tool is still not ready |
+| `NACK_TOOL_CHANGE` | the layer's tool is not mounted and zeroed on its head, or its travel or cut height leaves Z's range from that zero (the mesh under its box included); the job holds for a change and the header is not taken; a height miss also clears the head's Z zero. In `TOOL_WAIT`, the tool is still not ready, or this is the first header after a reattach: its text is the hold's reason, or `ready, Resume` when the tool is ready |
 | `NACK_BAD_STATE` | the job can't hold for a tool change |
 
 `0xA2`, an older `LAYER_HDR` with a plunge scale in place of `p`, is retired

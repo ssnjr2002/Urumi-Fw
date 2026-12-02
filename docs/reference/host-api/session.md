@@ -8,10 +8,10 @@ its frames, a `Session` sends them and follows the job until it closes.
 import { Link, JobSource } from "urumi-host/link";
 ```
 
-**Checked against `475a290`.** To see what may have changed since:
+**Checked against `dfa7237`.** To see what may have changed since:
 
 ```bash
-git diff 475a290 -- web/src/link/session.ts
+git diff dfa7237 -- web/src/link/session.ts
 ```
 
 | Name | Kind |
@@ -102,7 +102,7 @@ type Hold = "place" | "tool" | "paused" | "refused" | "silent" | "release"
 | Hold | Starts when | Leave by |
 |---|---|---|
 | `place` | the job's headers are taken; the controller is in `PLACE` | `place set`, then `place ok` ([commands.md](../commands.md)); the session sees `BUFFERING` |
-| `tool` | a layer isn't ready (`Nack.TOOL_CHANGE`): another tool, a Z not zeroed, or heights outside Z's range from the zero; `holdText` says which | do what `holdText` says once the controller is in `TOOL_WAIT` or `PAUSED`, then [`resume()`](#sessionresume) from the resume point |
+| `tool` | a layer isn't ready (`Nack.TOOL_CHANGE`): another tool, a Z not zeroed, or heights outside Z's range from the zero; `holdText` says which | do what `holdText` says once the controller is in `TOOL_WAIT`, then [`resume()`](#sessionresume) from the resume point |
 | `paused` | `Nack.PAUSED`, a [`pause()`](#sessionpause), or the status shows `PAUSED` | `resume()` |
 | `refused` | a resume's layer header didn't name the resume point (`Nack.NO_RESUME`) | `resume()` to retry |
 | `silent` | no replies for 3 s | nothing: the session resends by itself, and turns to `paused` if the status shows it |
@@ -130,7 +130,7 @@ Asks the controller first, then:
 | The controller is | `run()` |
 |---|---|
 | idle | resets the seq and sends the job |
-| in a job whose host was lost (`status.hostLost`) | reattaches: `SEQRESET`, then the source's job header, which the controller checks against the job's id. Then it follows the job's stage: holds `place`, `tool` or `paused`, or sends the layers if none has started |
+| in a job whose host was lost (`status.hostLost`) | reattaches: `SEQRESET`, then the source's job header, which the controller checks against the job's id. Then it follows the job's stage: holds `place`, `tool` or `paused`, or sends the layers if none has started. For `tool` it waits for `TOOL_WAIT` and sends the resume point's layer header once, which the controller refuses with the hold's reason as `holdText` (`ready, Resume` when the tool is ready) |
 | in a job with another id, host lost | fails with `Nack.JOB_MISMATCH`, having sent only the job header |
 | in a job whose session is still open | fails with `job-held`, having sent nothing |
 

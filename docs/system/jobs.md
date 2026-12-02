@@ -1,9 +1,9 @@
 # Jobs
 
-**Checked against `475a290`.** To see what may have changed since:
+**Checked against `dfa7237`.** To see what may have changed since:
 
 ```bash
-git diff 475a290 -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
+git diff dfa7237 -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
 ```
 
 Commands, replies and code names are written as the
@@ -386,11 +386,10 @@ missing, for example after a `wclear`, the controller selects the head and
 parks every Z, then waits: the tool stays on, A doesn't turn, and the head
 doesn't go to `mount`.
 
-(If the tool turns out to be ready by the time the sequence starts, it
+If the tool turns out to be ready by the time the sequence starts, it
 skips all that and goes straight to `PAUSED`. A layer refused only for its
-heights always lands there: the tool is on and zeroed. The operator clears
-and sets Z's zero again in `PAUSED` (`wclear z`, a jog, `wzero z`), and the
-resume header is checked again.)
+heights never does: the refusal clears the head's Z zero, so the change
+finds the tool on but unzeroed, parks the Zs and waits for a new zero.
 
 Then the job waits in `TOOL_WAIT`. The operator swaps the tool, tells the
 controller with `mount`, and zeroes Z. They can jog and use `goto` while
@@ -539,7 +538,8 @@ A pause happens in three steps:
 Emptying the queue is what makes the machine usable while paused. The
 operator can jog or probe, using the same queue, without disturbing
 anything the job still needs: whatever the job still needs, the host will
-send again.
+send again. A jog shows as `JOGGING` and lands back in `PAUSED`; the resume
+travels back to the resume point at the safe height.
 
 ### Resume
 
@@ -738,6 +738,17 @@ landing in one; a job placed but with no layer yet gets its layers from the
 first. Every hold is left from the resume point the controller reports, so
 a session that took over carries on exactly as the one that was lost.
 
+A new session can't see the text of the refusal that started a tool hold,
+so in a tool change it waits for `TOOL_WAIT` and sends the resume point's
+layer header once. The controller refuses the first one after a reattach
+with `NACK_TOOL_CHANGE` whatever the tool's state, its text the hold's
+reason, or `ready, Resume` when the tool is mounted and zeroed; the session
+shows it as its hold text. In a pause it sends nothing.
+
+In `TOOL_WAIT` the session closes only when the port does (§6): a page
+that reloads behind a bridge holding the port open is still the job's
+session, and a new one stops with `job-held`.
+
 ### Ending
 
 The session never ends by itself. When everything has been sent and
@@ -892,7 +903,7 @@ while running the queue.
 | `BUFFERING`, `PAUSED` | `TOOL_CHANGE` | Core 0 | a header whose tool isn't ready, with nothing queued |
 | `RUNNING` | `TOOL_CHANGE` | Core 1 | the same, once the queue runs dry |
 | `TOOL_CHANGE` | `TOOL_WAIT` | Core 0 | the head is at `mount`, or, with the tool mounted and only its Z zero missing, the Zs are parked |
-| `TOOL_CHANGE`, `TOOL_WAIT` | `PAUSED` | Core 0 | the tool is ready: as the change starts, or on a layer header in `TOOL_WAIT`, which then resumes |
+| `TOOL_CHANGE`, `TOOL_WAIT` | `PAUSED` | Core 0 | the tool is ready: as the change starts, or on a layer header in `TOOL_WAIT`, which then resumes; not on the first header after a reattach |
 | any, moving | `ABORTING` | Core 1 | ABORT or an alarm |
 | `ABORTING` | idle | Core 0 | at rest, after the lift |
 | at rest | idle | Core 0 | `cancel` |
