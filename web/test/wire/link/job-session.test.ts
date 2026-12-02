@@ -102,6 +102,20 @@ describe("wire/link/session: job life", () => {
         });
     });
 
+    it("closeWhenDone closes the job once it is cut", async () => {
+        await withLink(async (link) => {
+            const sess = link.session(job(6), { closeWhenDone: true });
+            const done = sess.run();
+            await signOff(link, sess, done);
+            const r = await done;
+            expect(r.ok).toBe(true);
+            expect(r).toMatchObject({ sent: HDRS + 7, acked: HDRS + 7 });
+            const st = await link.freshStatus();
+            expect(st.state).toBe(MachineState.IDLE);
+            expect(st.wpos?.[0]).toBe(6);
+        });
+    });
+
     it("abort() ends a running job", async () => {
         await withLink(async (link) => {
             const { sess, done } = await start(link, 40);
@@ -192,6 +206,20 @@ describe("wire/link/session: attach", () => {
             await until(() => atX(link, 40));
             await sess.close();
             expect((await done).ok).toBe(true);
+        }, { recordMs: 20, ringSize: 8 });
+    });
+
+    it("closeWhenDone closes a taken-over job once it is cut", async () => {
+        await withLink(async (link, sim) => {
+            await pausedAway(link, sim, 40);
+            const sess = link.session(job(40), { closeWhenDone: true });
+            const done = sess.run();
+            await until(() => sess.hold === "paused");
+            expect(await sess.resume()).toBe(true);
+            expect((await done).ok).toBe(true);
+            const st = await link.freshStatus();
+            expect(st.state).toBe(MachineState.IDLE);
+            expect(st.wpos?.[0]).toBe(40);
         }, { recordMs: 20, ringSize: 8 });
     });
 

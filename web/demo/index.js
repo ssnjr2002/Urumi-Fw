@@ -774,7 +774,7 @@ function showJob() {
     const done = session.done;
     jobLayerOut.textContent = (layer ? `${layer.key} (${st.layer + 1} of ${jobLayers.length}), record ${done ? layer.total : Math.min(st.record, layer.total)}/${layer.total}` : 'none')
         + (session.hold ? ` — ${session.hold}: ${holdHint(session.hold)}` : '')
-        + (done ? ' — done, Cancel or Abort closes it' : '');
+        + (done ? ' — done, closing' : '');
     jobInfoOut.textContent = `sent ${s.sent} acked ${s.acked} nacks ${s.nacks} retries ${s.retries}`;
 }
 
@@ -803,7 +803,7 @@ jobStartBtn.addEventListener('click', async () => {
     }
     try {
         source = new JobSource(job.layers, { manual: jobManualBox.checked });
-        session = link.session(source);
+        session = link.session(source, { closeWhenDone: true });
     } catch (e) {
         session = source = null;
         binOut(`job: ${e.message}`);

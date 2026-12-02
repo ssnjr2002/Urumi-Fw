@@ -572,10 +572,11 @@ export class Link {
      * A session for `job`. Nothing is sent until its run(), which asks the
      * controller first: it sends the job to an idle controller, or takes over
      * the same job paused there (docs/reference/host-api/session.md).
+     * `closeWhenDone`: once the job is `done`, the session calls close().
      */
-    session(job: JobSource): Session {
+    session(job: JobSource, options: { closeWhenDone?: boolean } = {}): Session {
         const sess = new Session(this.writer, this.sinks.ack, this.sinks.status, job,
-            (line) => this._command(line), this._whenClosed);
+            (line) => this._command(line), this._whenClosed, options.closeWhenDone ?? false);
         sess.verbose = this.verbose;
         return sess;
     }

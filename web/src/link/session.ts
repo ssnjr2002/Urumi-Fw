@@ -261,6 +261,7 @@ export class Session {
     private readonly _statusSink: LatestSink<Uint8Array>;
     private readonly _job: JobSource;
     private readonly _command: (line: string) => Promise<string>;
+    private readonly _closeWhenDone: boolean;
     private _source: Frames = { pull: () => null };
     /** @internal Log each ACK, NACK, resend and fatal to console.debug. */
     verbose = false;
@@ -302,7 +303,9 @@ export class Session {
         job: JobSource,
         command: (line: string) => Promise<string>,
         closed: Promise<void>,
+        closeWhenDone = false,
     ) {
+        this._closeWhenDone = closeWhenDone;
         this._writer = writer;
         this._ackSink = ackSink;
         this._statusSink = statusSink;
@@ -501,6 +504,11 @@ export class Session {
             }
 
             if (this._next <= this._base) {
+                // A refused `cancel` leaves the session running; the next pass asks again.
+                if (this._closeWhenDone && this.done) {
+                    await this.close();
+                    continue;
+                }
                 // All taken, or a layer waits for release(): the job runs on until the host ends it.
                 await this._sleep(IDLE_MS);
                 continue;
