@@ -576,7 +576,7 @@ export class Session {
                 this._source = this._job.layers();
             } else if (st.state === MachineState.JOB &&
                 (st.reason === JobReason.TOOL_CHANGE || st.reason === JobReason.TOOL_WAIT)) {
-                await this._hold("tool");
+                await this._hold("tool", await this._askHold(st));
             } else {
                 await this._hold("paused");
             }
@@ -606,9 +606,41 @@ export class Session {
             throw new Ended({ by: "controller", nack: r.code, text: r.text });
         }
         if (!(r instanceof Ack) || r.expectedSeq !== 1) throw new Ended({ by: "host", why: "stall" });
+        this._acked++;
         this._seq = 1;
         this._jobSeen = true;
         this._staleStamp = this._statusSink.sample[1];
+    }
+
+    /**
+     * Once the change is in TOOL_WAIT, send the held layer's header once: the
+     * controller refuses the first after a reattach with the hold's reason.
+     */
+    private async _askHold(st: MachineStatus): Promise<string> {
+        let misses = 0;
+        while (st.reason !== JobReason.TOOL_WAIT) {
+            const next = await this._nextStatus();
+            this._checkEnded(next);
+            if (!next) {
+                if (++misses >= STATUS_MISSES) throw new Ended({ by: "host", why: "stall" });
+                continue;
+            }
+            if (next.state !== MachineState.JOB) continue; // a jog inside the change
+            if (next.reason !== JobReason.TOOL_CHANGE && next.reason !== JobReason.TOOL_WAIT) return "";
+            st = next;
+        }
+        if (st.layer === undefined || st.record === undefined) return "";
+        const hdr = this._job.from(st.layer, st.record).pull(1)?.[0];
+        if (!hdr) return "";
+        await this._writer.writeFrame(stampSeq(hdr, this._seq));
+        this._sent++;
+        const r = await this._ackSink.get(SEQRESET_WAIT_MS);
+        if (r instanceof Refusal) {
+            this._nacks++;
+            return r.text;
+        }
+        if (r instanceof Ack) this._acked++;
+        return "";
     }
 
     /** Throws once the session can follow the job no more: dropped, or the link closed. */

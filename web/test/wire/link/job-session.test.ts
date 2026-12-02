@@ -258,6 +258,7 @@ describe("wire/link/session: attach", () => {
             const sess = link.session(job(3));
             const done = sess.run();
             await until(() => sess.hold === "tool");
+            expect(sess.holdText).toMatch(/tool 1/);
             expect(await link.commands().send("mount 0 1")).toBe("ok");
             expect(await link.commands().send("wzero z")).toBe("ok");
             expect(await sess.resume()).toBe(true);
@@ -265,6 +266,37 @@ describe("wire/link/session: attach", () => {
             await sess.close();
             expect((await done).ok).toBe(true);
         }, { tools: {}, toolChangeMs: 20 });
+    });
+
+    it("reattaching to a ready tool hold says so, and every frame of a plain reattach is ACKed", async () => {
+        await withLink(async (link, sim) => {
+            const first = await start(link, 3);
+            await until(async () => (await link.freshStatus()).reason === JobReason.TOOL_WAIT);
+            expect(await link.commands().send("mount 0 1")).toBe("ok");
+            expect(await link.commands().send("wzero z")).toBe("ok");
+            first.sess._drop();
+            await first.done;
+            sim._dropHost("dtr");
+            const sess = link.session(job(3));
+            const done = sess.run();
+            await until(() => sess.hold === "tool");
+            expect(sess.holdText).toBe("ready, Resume");
+            expect(sess.stats()).toMatchObject({ sent: 2, acked: 1, nacks: 1 });
+            sess.abort();
+            await done;
+        }, { tools: {}, toolChangeMs: 20 });
+    });
+
+    it("counts the reattach header's ACK", async () => {
+        await withLink(async (link, sim) => {
+            await pausedAway(link, sim, 40);
+            const sess = link.session(job(40));
+            const done = sess.run();
+            await until(() => sess.hold === "paused");
+            expect(sess.stats()).toMatchObject({ sent: 1, acked: 1, nacks: 0 });
+            sess.abort();
+            await done;
+        }, { recordMs: 20, ringSize: 8 });
     });
 
 });

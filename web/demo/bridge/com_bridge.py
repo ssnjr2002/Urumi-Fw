@@ -2,7 +2,7 @@
 
 Usage: python -u com_bridge.py [port]   (default COM8)
 """
-import base64, hashlib, socket, struct, sys, threading
+import base64, hashlib, socket, struct, sys, threading, time
 import serial
 
 port = serial.Serial(sys.argv[1] if len(sys.argv) > 1 else "COM8", 115200, timeout=0.01)
@@ -17,9 +17,27 @@ def send(c, data):
         c.sendall(head + data)
 
 
+def reopen():
+    """Wait out a lost port (a reflash, a replug) and open it again."""
+    print("port lost", flush=True)
+    port.close()
+    while True:
+        time.sleep(1)
+        try:
+            port.open()
+            print("port back", flush=True)
+            return
+        except serial.SerialException:
+            pass
+
+
 def from_serial():
     while True:
-        data = port.read(4096)
+        try:
+            data = port.read(4096)
+        except serial.SerialException:
+            reopen()
+            continue
         c = client
         if data and c:
             try:
@@ -62,7 +80,10 @@ def serve(c):
             if b0 & 15 == 8:
                 break
             if b0 & 15 == 2:
-                port.write(data)
+                try:
+                    port.write(data)
+                except serial.SerialException:
+                    pass  # the port is down: from_serial() reopens it
     except OSError:
         pass
     client = None

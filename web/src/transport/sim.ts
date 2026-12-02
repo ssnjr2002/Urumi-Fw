@@ -238,6 +238,7 @@ export class SimTransport implements Transport {
     private curTool = 0;
     private toolWant: { head: number; tool: number } | null = null; // the tool change's head and tool
     private lostWhy: string | null = null; // the job's session is closed (host_watch.cpp)
+    private reattachHeld = false; // reattached into a tool hold: the next TOOL_WAIT layer header is refused with its reason
     /** Refuse this tool's preflight header, as the Pico would for its bbox or head. */
     refuseTool: { tool: number; code: Nack; text?: string } | null = null;
     private nextRecord = 0;
@@ -618,6 +619,7 @@ export class SimTransport implements Transport {
             const id = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(3, true);
             if (id !== this.jobId) return this._nack(Nack.JOB_MISMATCH, id.toString(16).padStart(8, "0"));
             this.lostWhy = null;
+            this.reattachHeld = this.job === JobReason.TOOL_CHANGE || this.job === JobReason.TOOL_WAIT;
             this.expectedSeq = (this.expectedSeq + 1) & 0xff;
             this._markAck();
             return;
@@ -650,6 +652,7 @@ export class SimTransport implements Transport {
             this.preCount = data[15]!;
             this.jobId = dv.getUint32(3, true);
             this.lostWhy = null;
+            this.reattachHeld = false;
             this.toolWant = null;
             this.preIds = [];
             this.heldLayer = null;
@@ -686,6 +689,11 @@ export class SimTransport implements Transport {
             // leaves: to PAUSED, where it must name the resume point.
             const w = this.toolWant;
             const ready = !!w && this.mounted.get(w.head) === w.tool && this.zeroed.has(w.head);
+            // The first one after a reattach is the new session asking why it holds.
+            if (m === MAGIC_LAYER_HDR && this.job === JobReason.TOOL_WAIT && this.reattachHeld) {
+                this.reattachHeld = false;
+                return refuse(Nack.TOOL_CHANGE, ready ? "ready, Resume" : w ? this._notReady(w) : "");
+            }
             if (m !== MAGIC_LAYER_HDR || this.job !== JobReason.TOOL_WAIT || !ready) {
                 return refuse(Nack.TOOL_CHANGE, w ? this._notReady(w) : "");
             }
