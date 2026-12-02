@@ -1,7 +1,7 @@
 # Machine fixes
 
-**Open.** Branches 1–4 are merged; branches 5 and 6, from the bench
-findings, are planned.
+**Open.** Branches 1–5 are merged; branch 6, from the bench findings, is
+planned.
 
 Small fixes and improvements found running the machine, one section per
 branch.
@@ -458,7 +458,52 @@ Issues 1, 4 and 5, and the ACK count of issue 3.
 
 ### Status
 
-planned
+merged
+
+### Outcome
+
+* **Deviations:**
+  * The jog in `PAUSED` also needed the planner's `admit()` (`queue.cpp`)
+    to let a jog join a paused job, and `stepLive()` to count a jog on a
+    paused ring as moving (`ringOwner != RING_JOB`). Without these the jog
+    was refused `bad_state`, or ran unseen by `busy`.
+  * `reattachHeld` is cleared by a `JOB_HDR` and by the header it refuses,
+    not on every other way out of the hold. A reattach in `TOOL_CHANGE`
+    whose tool is ready lands in `PAUSED` with the flag still set; a later
+    change in the same job then refuses its first `TOOL_WAIT` header once,
+    with the usual text. Harmless, left.
+  * The bridge retries without a limit, every second, from the reader
+    thread (`port lost`, `port back`); writes while it is down are dropped.
+* **Interfaces:** `holdText` is set on a `tool` takeover. `stats()` counts
+  the reattach header's ACK and the asking header's NACK. The sim refuses
+  the first `TOOL_WAIT` header after a reattach, as the controller does.
+* **Findings:**
+  * After a `TOOL_CHANGE` NACK, `sent` runs ahead of `acked + nacks` (the
+    Z-range run read `sent 13 acked 8 nacks 1`): the frames in flight
+    behind the NACK are dropped and resent after Resume, and `sent`
+    counts resends. Not a bug.
+  * In `TOOL_WAIT` only a closed port closes the session: a page reloaded
+    behind a bridge that keeps DTR is still the job's session, and a new
+    one stops with `job-held`. Restarting the bridge closes it.
+  * A resume after a jog in `PAUSED` cut from about 1.5 mm before where it
+    stopped, inside the designed 2 mm overlap.
+  * `reset` soft-reboots without dropping USB, so it doesn't exercise the
+    bridge's reopen.
+* **Checks:** `pio run -e pico` clean. Web typecheck and lint clean;
+  683 passed, 1 skipped.
+* **Bench** (pen on head 0, in the air):
+  * `jog y 10` in `PAUSED`: `ok 1`, `JOGGING`, back to `PAUSED`; Resume
+    travelled back lifted and finished, `sent 12 acked 12`.
+  * Z zeroed too low for the travel: held `TOOL_WAIT`,
+    `z travel 2.50 mm over max, zero lower, then Resume`, work Z cleared;
+    `jog z -5`, `wzero z`, Resume ran it.
+  * Takeover in `TOOL_WAIT` (Z unzeroed, bridge restarted): `holdText`
+    `head 0 z not zeroed, wzero z, then Resume`, `sent 2 acked 1 nacks 1`;
+    `jog z -5`, `wzero z`, Resume finished at `sent 5 acked 4 nacks 1`.
+  * USB unplugged under 5 s, then 30 s: `port lost`, `port back`, the page
+    kept its link. Not run: a reflash through BOOTSEL, which may bring the
+    port back under another COM number.
+* **Unblocks:** branch 6.
 
 ## Branch 6: `feature/auto-close`
 
