@@ -20,10 +20,10 @@ never more than one poll old.
 import { Link } from "urumi-host/link";
 ```
 
-**Checked against `e511050`.** To see what may have changed since:
+**Checked against `b1d4db2`.** To see what may have changed since:
 
 ```bash
-git diff e511050 -- web/src/link/
+git diff b1d4db2 -- web/src/link/
 ```
 
 | Name | Kind |
@@ -334,12 +334,15 @@ controller or takes over the same job paused there.
 **Syntax**
 
 ```ts
-session(job: JobSource): Session
+session(job: JobSource, options?: { closeWhenDone?: boolean }): Session
 ```
 
 **Parameters**
 
 * `job`: the job's frames, a [`JobSource`](session.md#jobsource).
+* `options.closeWhenDone`: once the job is [`done`](session.md#properties-1),
+  the session calls [`close()`](session.md#sessionclose) itself. Default
+  false: the job stays open until the host closes it.
 
 **Return value**
 

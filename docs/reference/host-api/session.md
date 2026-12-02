@@ -8,10 +8,10 @@ its frames, a `Session` sends them and follows the job until it closes.
 import { Link, JobSource } from "urumi-host/link";
 ```
 
-**Checked against `dfa7237`.** To see what may have changed since:
+**Checked against `b1d4db2`.** To see what may have changed since:
 
 ```bash
-git diff dfa7237 -- web/src/link/session.ts
+git diff b1d4db2 -- web/src/link/session.ts
 ```
 
 | Name | Kind |
@@ -93,7 +93,7 @@ A job running on the link. Made by
 | `hold` | `Hold \| null` | why the session isn't sending; `null` while it sends or has sent everything |
 | `holdText` | `string` | the controller's text for the refusal that started the hold, which says what to do, such as `z travel 3.20 mm over max, zero lower`; `""` with no hold, or a hold that no refusal started |
 | `drained` | `boolean` | every frame is acknowledged; the machine may still be cutting |
-| `done` | `boolean` | the job is cut: `drained`, and the controller at rest in the job with an empty buffer. It stays open until [`close()`](#sessionclose). |
+| `done` | `boolean` | the job is cut: `drained`, and a status taken after the last ACK shows the controller at rest in the job with an empty buffer. It stays open until [`close()`](#sessionclose), which a session made with `closeWhenDone` calls itself. |
 
 ```ts
 type Hold = "place" | "tool" | "paused" | "refused" | "silent" | "release"
@@ -135,7 +135,8 @@ Asks the controller first, then:
 | in a job whose session is still open | fails with `job-held`, having sent nothing |
 
 It follows the job through its holds and resolves only when the job
-leaves the controller. If the controller closes the session while it
+leaves the controller. With `closeWhenDone` it calls `close()` once
+`done`, again on each look if the `cancel` is refused. If the controller closes the session while it
 sends (`Nack.CONN_LOST`, after the host went quiet), it reattaches the same
 way and holds as the stage says.
 
@@ -152,7 +153,8 @@ run(): Promise<SessionResult>
 **Return value**
 
 A [`SessionResult`](#sessionresult). `ok` is true when the job closed by
-`close()` or `abort()`; false on a fatal error, named by `fatal`.
+`close()`, its own included, or `abort()`; false on a fatal error, named by
+`fatal`.
 
 **Example**
 

@@ -1,9 +1,9 @@
 # Jobs
 
-**Checked against `dfa7237`.** To see what may have changed since:
+**Checked against `b1d4db2`.** To see what may have changed since:
 
 ```bash
-git diff dfa7237 -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
+git diff b1d4db2 -- src/rp2350/core0/host_watch.cpp src/rp2350/core0/control_plane.cpp src/rp2350/core0/data_plane.cpp src/rp2350/core0/ops/layer.h src/rp2350/core0/ops/layer.cpp src/rp2350/core0/planner/queue.cpp src/rp2350/core0/controller/seq/place.cpp src/rp2350/core0/controller/cmd/place.cpp src/rp2350/core0/controller/seq/toolchange.cpp src/rp2350/core0/cmd/lifecycle.cpp src/rp2350/core0/ops/machine.cpp src/rp2350/core0/ops/observe.cpp src/rp2350/core0/ops/tools.cpp src/rp2350/core1/emit/follower.cpp src/rp2350/ipc/shared_state.h web/src/link/session.ts web/src/packets/layer.ts
 ```
 
 Commands, replies and code names are written as the
@@ -574,7 +574,8 @@ how many curves a job has. When the host has nothing more to send, the queue
 runs dry and the job waits in `BUFFERING`, the same as if the host were
 slow.
 
-It's the host that ends the job, by sending `cancel`. `cancel` only works
+It's the host that ends the job, by sending `cancel`, when the operator
+asks or by itself once the job is cut (§7, Ending). `cancel` only works
 when the machine is at rest: during preflight, placement (with the dot
 still), buffering, paused, or waiting for a tool (with nothing moving). It
 empties the queue, switches the tool off, and returns the machine to idle.
@@ -751,10 +752,15 @@ session, and a new one stops with `job-held`.
 
 ### Ending
 
-The session never ends by itself. When everything has been sent and
-acknowledged, it keeps reading the status until the host calls `close()`,
-which sends `cancel`, or `abort()`, which sends ABORT. Then it waits for the
-job to close.
+When everything has been sent and acknowledged, the session keeps reading
+the status until the host calls `close()`, which sends `cancel`, or
+`abort()`, which sends ABORT. Then it waits for the job to close.
+
+A session made with `closeWhenDone` calls `close()` itself once the job is
+done: every frame acknowledged, and a status taken after the last ACK
+showing the job at rest in `BUFFERING` with an empty queue. A status from
+before that ACK isn't enough: the queue could read empty before the last
+curve has arrived. A refused `cancel` is sent again on the next look.
 
 ### When the session gives up
 
