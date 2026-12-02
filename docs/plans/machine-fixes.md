@@ -403,6 +403,9 @@ Issues 1, 4 and 5, and the ACK count of issue 3.
 ### Plan
 
 * **Type:** fix. **Depends on:** nothing.
+* **Vocabulary:** `K_IN_PAUSED` (`0x100`), the admission flag for a paused
+  job; `reattachHeld`, the data plane's flag for the first header after a
+  reattach; `ready, Resume`, its refusal text when the tool is ready.
 * **Jog in `PAUSED` (issue 1):** the kind byte has no free flag bit
   (`K_KIND` takes bits 0–2, the five flags the rest,
   `src/rp2350/core0/ops/machine.h:106`). Widen the kind to `uint16_t` in
