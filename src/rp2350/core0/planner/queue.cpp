@@ -50,9 +50,10 @@ static bool fillLimits(planner::AxisLimits& limits) {
 static PlannerQueueResult admit(planner::AxisLimits& limits, bool jog) {
     const uint8_t st = machineView();
     const uint8_t why = jobReason;
-    // A tool change's line and the operator's jogs run inside the job.
+    // A tool change's line and the operator's jogs run inside the job; a
+    // paused job's ring is empty.
     const bool tool = st == STATE_JOB && (why == JOB_TOOL_CHANGE || why == JOB_TOOL_WAIT ||
-                                          why == JOB_PLACE);
+                                          why == JOB_PLACE || why == JOB_PAUSED);
     const bool joins = jog ? st == STATE_JOGGING || tool
                            : st == STATE_JOB && (why == JOB_BUFFERING || why == JOB_RUNNING ||
                                                  why == JOB_DWELL);

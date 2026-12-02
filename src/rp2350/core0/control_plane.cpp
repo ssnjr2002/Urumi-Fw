@@ -56,7 +56,7 @@ static const Cmd kCommands[] = {
     { "step",         cmdStep,        K_WRITE },
     { "line",         cmdLine,        K_STEP },
     { "bez",          cmdBez,         K_STEP },
-    { "jog",          cmdJog,         K_STEP | K_IN_TOOL | K_IN_PLACE },
+    { "jog",          cmdJog,         K_STEP | K_IN_TOOL | K_IN_PLACE | K_IN_PAUSED },
     { "feed",         cmdFeed,        K_ANY },
     { "hallscan",     cmdHallScan,    K_WRITE },
     { "leg",          cmdLeg,         K_STEP | K_IN_HOMING | K_IN_PROBE },

@@ -161,10 +161,11 @@ static bool jobPaused(void) { return machineContext == CTX_JOB && jobReason == J
 
 static bool estopUnswept(void) { return latched && !estopSwept; }
 
-// A paused job's ring is parked, not moving.
+// A paused job's ring is parked, not moving; a jog on it is.
 static bool stepLive(void) {
     const uint8_t step = machineStep();
-    return step == STEP_LEGS || (step == STEP_RING && !jobPaused());
+    return step == STEP_LEGS ||
+           (step == STEP_RING && (!jobPaused() || ringOwner != RING_JOB));
 }
 
 bool machineMoving(void) { return stepLive() || sequenceLive(); }
@@ -181,7 +182,7 @@ bool machineBusFree(void) {
            (machineContext == CTX_HOMING && machineStep() == STEP_NONE && !sequenceLive());
 }
 
-const char* machineAdmit(uint8_t kind) {
+const char* machineAdmit(uint16_t kind) {
     const uint8_t k   = K_KIND(kind);
     const uint8_t ctx = machineContext;
     if (k == K_ANY || k == K_READ) return nullptr;
@@ -189,7 +190,8 @@ const char* machineAdmit(uint8_t kind) {
         return (k == K_NODEFLASH && ctx == CTX_NODEFLASH) ? nullptr : "bad_state";
     const bool busy = stepLive() || sequenceLive();
     if (ctx == CTX_JOB && ((jobReason == JOB_TOOL_WAIT && (kind & K_IN_TOOL)) ||
-                           (jobReason == JOB_PLACE && (kind & K_IN_PLACE)))) {
+                           (jobReason == JOB_PLACE && (kind & K_IN_PLACE)) ||
+                           (jobReason == JOB_PAUSED && (kind & K_IN_PAUSED)))) {
         if (busy) return "busy";
         return latched ? "bad_state" : nullptr;
     }

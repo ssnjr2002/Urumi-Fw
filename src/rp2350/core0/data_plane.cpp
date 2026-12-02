@@ -230,6 +230,7 @@ static float       preBox[4];                  // xmin, xmax, ymin, ymax over th
 static uint8_t     curTool, curHead;           // the last opened layer's
 
 static bool      heldLayer;                    // a new LAYER_HDR waiting on its TOOL_HDR
+static bool      reattachHeld;                 // reattached into a tool hold; its next TOOL_WAIT header is refused
 // A layer's tool-header box, job XY, kept by layer number: the layer last
 // opened, and the one a tool change holds for. A layer resumed by its header
 // alone is checked against its own box.
@@ -282,6 +283,7 @@ static void reattach() {
     const uint32_t id = hdrId();
     if (id != jobId) { sendNack(MSEG_NACK_JOB_MISMATCH, "%08lx", (unsigned long)id); return; }
     hostWatchReattached();
+    reattachHeld = toolChangeHolding();
     expectedSeq++;
     markAck();
 }
@@ -323,6 +325,7 @@ static void acceptJobHdr() {
             return;
     }
     jobId = hdrId();
+    reattachHeld = false;
     preCount = count;
     preSeen = 0;
     preX = preY = { -INFINITY, INFINITY };
@@ -485,16 +488,18 @@ static bool layerZFits(const LayerMotion& mo, const float* box, char* why, size_
     return true;
 }
 
-// Hold the job for a tool change at this layer, the refusal saying why.
-static void holdForTool(const LayerHdr& l, uint16_t layerNo, uint32_t record, const float* box,
+// Hold the job for a tool change at this layer, the refusal saying why. False
+// if no change could begin.
+static bool holdForTool(const LayerHdr& l, uint16_t layerNo, uint32_t record, const float* box,
                         const char* why) {
-    if (toolChangeBegin(l.head, l.tool, layerNo, record)) {
-        heldLayer = false;   // the job resumes at it, after the change
-        keepBox(&changeBox, layerNo, box);
-        sendNack(MSEG_NACK_TOOL_CHANGE, "%s", why);
-    } else {
+    if (!toolChangeBegin(l.head, l.tool, layerNo, record)) {
         sendNack(MSEG_NACK_BAD_STATE, "no tool change");
+        return false;
     }
+    heldLayer = false;   // the job resumes at it, after the change
+    keepBox(&changeBox, layerNo, box);
+    sendNack(MSEG_NACK_TOOL_CHANGE, "%s", why);
+    return true;
 }
 
 // Start or resume the layer on `l`'s tool and head. A head switch maps axes over
@@ -524,6 +529,14 @@ static bool takeLayer(const LayerHdr& l, uint16_t layerNo, uint32_t record, cons
     // In TOOL_WAIT only this header leaves: its tool mounted and zeroed, the
     // job goes back and the header is taken as any other.
     char why[NACK_TEXT_MAX + 1];
+    // The first one after a reattach is the new session asking why it holds.
+    if (toolChangeWaiting() && reattachHeld) {
+        reattachHeld = false;
+        if (toolsMounted(l.head) == l.tool && framesWorkZSet(l.head)) snprintf(why, sizeof why, "ready, Resume");
+        else notReady(l.head, l.tool, why, sizeof why);
+        sendNack(MSEG_NACK_TOOL_CHANGE, "%s", why);
+        return false;
+    }
     if (toolChangeWaiting() && !toolChangeLeave(l.head, l.tool)) {
         notReady(l.head, l.tool, why, sizeof why);
         sendNack(MSEG_NACK_TOOL_CHANGE, "%s", why);
@@ -547,9 +560,10 @@ static bool takeLayer(const LayerHdr& l, uint16_t layerNo, uint32_t record, cons
         if (!sel && framesSelected() != l.head) sel = "unmapped";
         if (sel) { sendNack(MSEG_NACK_AXIS_UNAVAILABLE, "head %u not selected: %s", l.head, sel); return false; }
     }
-    // The heights need the layer's head selected: its work Z and Z range.
+    // The heights need the layer's head selected: its work Z and Z range. A
+    // zero that doesn't fit is cleared, so the change waits for a new one.
     if (r == PQ_OK && !layerZFits(mo, box, why, sizeof why)) {
-        holdForTool(l, layerNo, record, box, why);
+        if (holdForTool(l, layerNo, record, box, why)) framesUnsetWorkZ(l.head);
         return false;
     }
     if (r == PQ_OK) r = plannerOpenLayer(mo, layerNo, record);

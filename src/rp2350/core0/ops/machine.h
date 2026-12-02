@@ -107,6 +107,7 @@ enum CmdKind : uint8_t {
 #define K_IN_TOOL   0x10   // also admitted in JOB.TOOL_WAIT: the operator's touch-off
 #define K_IN_PROBE  0x40   // also admitted inside the probe context
 #define K_IN_HOMING 0x80   // also admitted inside the homing context
+#define K_IN_PAUSED 0x100  // also admitted in a paused job: its ring is parked
 #define K_BARE_READ 0x20   // the bare form (no arguments) is a read
 #define K_KIND(k)   ((k) & 0x07)
 
@@ -114,4 +115,4 @@ enum CmdKind : uint8_t {
 // else "bad_state". Inside a manual context only K_ANY, K_READ and the rows
 // flagged for it are admitted; inside the node-flash context, K_ANY, K_READ
 // and K_NODEFLASH.
-const char* machineAdmit(uint8_t kind);
+const char* machineAdmit(uint16_t kind);
