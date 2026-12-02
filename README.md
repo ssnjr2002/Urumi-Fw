@@ -20,7 +20,7 @@ pages, open the `.svg` files in `docs/images/` in a browser.
 [Hardware](#hardware) · [Quick start](#quick-start) ·
 [How it talks](#how-it-talks) · [Where things are](#where-things-are) ·
 [From a drawing to a cut](#from-a-drawing-to-a-cut) · [Folders](#folders) ·
-[Docs](#docs)
+[Docs](#docs) · [License](#license)
 
 ## How it fits together
 
@@ -285,3 +285,7 @@ More: [docs/system/jobs.md](docs/system/jobs.md) and
 * Building the host: [docs/system/host-build.md](docs/system/host-build.md)
 * The host library's API: [docs/reference/host-api/README.md](docs/reference/host-api/README.md)
 * Working on the repo: [AGENTS.md](AGENTS.md)
+
+## License
+
+MIT, for the firmware, the host library and the docs: see [LICENSE](LICENSE).
