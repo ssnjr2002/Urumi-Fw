@@ -1,7 +1,6 @@
 # Machine fixes
 
-**Open.** Branches 1–5 are merged; branch 6, from the bench findings, is
-planned.
+**Closed.** Branches 1–6 are merged.
 
 Small fixes and improvements found running the machine, one section per
 branch.
@@ -530,4 +529,30 @@ The close of issue 3.
 
 ### Status
 
-planned
+merged
+
+### Outcome
+
+* **Deviations:**
+  * The option is an argument of `Link.session()`, not a `Session`
+    property; there was no options type, so it is inline. link.md documents
+    it as well as session.md.
+  * The `done` fix is its own `fix(web)` commit, with a test that fails
+    before it.
+* **Interfaces:** `link.session(job, { closeWhenDone })`. `done` reads a
+  status newer than the last ACK, so it can lag the last ACK by one status
+  poll. The demo's job line reads `done, closing`.
+* **Findings:**
+  * The session needs no status request of its own: the link's 100 ms poll
+    brings a fresh sample within one idle pass.
+  * A work Z zeroed at the top leaves no room below it: a work or machine
+    Z move refuses `err soft_limit z 0.00` until `wclear z`
+    (`machine.maxOvercut`).
+* **Checks:** web typecheck and lint clean; 686 passed, 1 skipped.
+* **Bench** (20 × 20 mm square, pen on head 0, in the air, 5 mm/s):
+  * Fresh: closed itself 0.5 s after the last record, `sent 8 acked 8`,
+    IDLE.
+  * Taken over (bridge stopped in the first record, page reloaded): held
+    `paused`, Resume finished it and it closed itself, `sent 5 acked 5`,
+    IDLE at the same end point.
+* **Unblocks:** nothing; the plan is closed.
