@@ -1,6 +1,7 @@
 # Machine fixes
 
-**Closed.** Every branch is merged.
+**Open.** Branches 1–4 are merged; branches 5 and 6, from the bench
+findings, are planned.
 
 Small fixes and improvements found running the machine, one section per
 branch.
@@ -394,3 +395,66 @@ and fixed later.
    stopped, `com_bridge.py` printed `bridge up`, then its reader thread died
    on `ReadFile failed (PermissionError 22)`, and the page got no
    `CFG_DATA`. A second restart worked. Bench tooling only.
+
+## Branch 5: `fix/bench-findings`
+
+Issues 1, 4 and 5, and the ACK count of issue 3.
+
+### Plan
+
+* **Type:** fix. **Depends on:** nothing.
+* **Jog in `PAUSED` (issue 1):** the kind byte has no free flag bit
+  (`K_KIND` takes bits 0–2, the five flags the rest,
+  `src/rp2350/core0/ops/machine.h:106`). Widen the kind to `uint16_t` in
+  `Cmd` (`cmd/table.h:27`) and `machineAdmit` (`ops/machine.cpp:184`), and
+  add `K_IN_PAUSED`, admitted when `jobPaused()`, on the `jog` row
+  (`control_plane.cpp:59`) and in `cjogAdmit` (`ops/cjog.cpp:36`). To check:
+  Resume after a jog in `PAUSED` goes back to the resume point before it
+  cuts.
+* **ACK count (issue 3):** `_reattach()` (`web/src/link/session.ts:593`)
+  adds the `JOB_HDR` to `_sent` but not its ACK to `_acked`, so a taken-over
+  or reattached session reads one short (`sent 5 acked 4`). The firmware
+  ACKs every accepted record; none is lost. Count it, with a test.
+* **Hold reason on takeover (issue 4):** on attaching into `TOOL_CHANGE` or
+  `TOOL_WAIT` (`_attach()`, `session.ts:577`), the session resends the held
+  layer's `LAYER_HDR`. In `TOOL_WAIT` the controller refuses it with
+  `TOOL_CHANGE` and `notReady()`'s text (`data_plane.cpp:527`), which becomes
+  the hold's text. No firmware change. To check in Read: a refused header
+  changes nothing (`toolChangeLeave()` with the tool not ready); what to do
+  in `TOOL_CHANGE`, where the header is refused without text
+  (`data_plane.cpp:193`); the z-range hold's text (`layerZFits`), which a
+  resent header recomputes only with the layer's box.
+* **Bridge reopen (issue 5):** `web/demo/bridge/com_bridge.py` retries the
+  open and the first read for a short while, the error printed.
+* **Docs:** [reference/commands.md](../reference/commands.md) (where `jog`
+  runs), [system/jobs.md](../system/jobs.md) §3,
+  [reference/host-api/session.md](../reference/host-api/session.md) if
+  `holdText`'s description changes.
+* **Bench:** the re-zero in `PAUSED`; a takeover in `TOOL_WAIT` shows the
+  reason; a taken-over job's summary reads `sent N acked N`.
+
+### Status
+
+planned
+
+## Branch 6: `feature/auto-close`
+
+The close of issue 3.
+
+### Plan
+
+* **Type:** feature. **Depends on:** branch 5 (both touch
+  `web/src/link/session.ts`, and the close relies on the counts).
+* A `Session` option: once `done` (all records ACKed, the controller at
+  rest in the job with an empty buffer, `session.ts:342`), the session calls
+  `close()`. Its name and default settled in Read.
+* **Files:** `web/src/link/session.ts`, its options type, the demo's session
+  setup, tests.
+* **Docs:** [reference/host-api/session.md](../reference/host-api/session.md),
+  [system/jobs.md](../system/jobs.md) where it says the operator ends a job.
+* **Bench:** a job closes itself to IDLE after its last record, fresh and
+  taken over.
+
+### Status
+
+planned
