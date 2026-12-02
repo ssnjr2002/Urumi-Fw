@@ -324,3 +324,73 @@ merged
   holds in `PAUSED` at the layer with `z travel … over max, zero lower`;
   `wclear z`, `wzero z` lower, Resume runs it.
 * **Unblocks:** nothing; the plan is closed.
+
+## Bench findings
+
+The deferred bench checks of this plan, [conn-lost.md](conn-lost.md) and the
+refusal-text change, run on `main` at `9fe8190`. Issues are collected here
+and fixed later.
+
+### Checks run
+
+| Check | Result |
+| --- | --- |
+| `JOB_HDR`, nothing homed | `NOT_HOMED` `x not homed, home x` |
+| `JOB_HDR` while homing | `BAD_STATE` `HOMING` |
+| second `JOB_HDR` in a job | `BAD_STATE` `JOB`, job kept |
+| port closed in `PREFLIGHT` | job ended, IDLE |
+| Z zeroed at the top, pen layer | held `PAUSED`, `z travel 2.00 mm over max, zero lower, then Resume`, shown on the demo's job line |
+| port closed mid-cut | `PAUSED`, flag `hostLost`, Z lifted; `wzero z` `err host_lost` |
+| reloaded demo takes over mid-cut job | reattached, `held: paused`; Resume ran to the end |
+| port closed in `PLACE` during the placement route | the route finished, `PLACE` kept, flag set; `place set` `err host_lost` |
+| reloaded demo takes over in `PLACE` | `held: place`; `place set`, Execute ran all 5 records |
+| Z unzeroed, job | held `TOOL_WAIT`, `head 0 z not zeroed, wzero z, then Resume`; Z parked at the top |
+| port closed in `TOOL_WAIT` | flag set; `wzero z` `err host_lost`; `LAYER_HDR` `CONN_LOST` `port closed, reattach with JOB_HDR` |
+| reloaded demo takes over in `TOOL_WAIT` | `held: tool`; `wclear z` ok, `wzero z` ok, a second `wzero z` `err zero_already_set z` |
+| wrong job takes over in `PLACE` (square moved) | `JOB_MISMATCH b882cd02`; job kept `PLACE`, flag still set, id `4937898b` |
+| silence over 5 s in `RUNNING` (demo Disconnect, bridge holds DTR) | `PAUSED`, flag `hostLost`; `get host` 0, then 1 after the reattach |
+| silence over 5 s in `PLACE` | no change, flag clear, `get host` 1 |
+| tool change for a new layer, same session (pen then knife) | `TOOL_WAIT`, `tool 1 not on head 0, mount it`, pen unmounted; swap, `mount 0 1`, `jog z -5`, `wzero z`, Resume ran layer 1 |
+| tool change from a pause, taken over (knife) | Pause mid-cut, `wclear z`, Resume: `TOOL_WAIT` `head 0 z not zeroed`; port closed, reattached `held: tool`; `jog z -5`, `wzero z`, Resume ran the layer from record 0 |
+| knife layer, `p` 2, `t` 1 | `BAD_FIELD` `plunge 1.00 mm into bed, max overcut 0.00`; job left `BUFFERING` for Cancel |
+| knife layer, `p` 0 | refused by the host before sending: `tool knife plunges, so needs a depth above 0`; the controller's `plunge depth must be over 0` not reached |
+| after `reset`, `home only 1 2`, `JOB_HDR` | `NOT_HOMED` `head 0 z not homed, home z` |
+| X, Y, Z homed, A not, knife job | preflight `TOOL_HDR` `NOT_HOMED` `head 0 a not homed, home a`, job ended IDLE. The `BEZIER` text `a axis not homed, home a` is behind this check and wasn't reached |
+| re-zero in `TOOL_WAIT` after takeover | `wclear z`, `jog z -5`, `wzero z`, Resume accepted, ran all 5 records |
+
+### Issues
+
+1. **No way to re-zero Z in `PAUSED`.** Branch 4's recovery (`wclear z`, a
+   jog, `wzero z` in `PAUSED`, [system/jobs.md](../system/jobs.md) §3)
+   can't be done: `jog` runs in `step`, `tool wait` and `place` only, and
+   answers `err bad_state` in `PAUSED`. `wclear z` there answered `ok`.
+   **Decided:** admit `jog` in `PAUSED` (option B), rather than landing the
+   hold in `TOOL_WAIT`.
+2. **A reloaded demo can't take over its own job.** Pen job at 5 mm/s,
+   bridge stopped about 6 s into the first record: the job landed `PAUSED`,
+   flag `hostLost`, Z lifted to 2.000, resume point 0/0, `wzero z` refused
+   `err host_lost` (all as designed). After a reload with the same SVG,
+   feed and head, Start session sent a `JOB_HDR` with id `4937898b`; the
+   controller held `4dff1af5` and answered `JOB_MISMATCH`. The id is a CRC
+   of the frames (`jobIdOf`, `web/src/link/session.ts:77`), so something in
+   the frames differs between the two sessions. Cause not yet found.
+   **Cause: the bench script, not the host.** The feed field, set by script
+   right after loading the SVG, sometimes didn't reach the layer (its line
+   read `feed: default`), so the two sessions sent different feeds. Seen
+   again on the knife takeover: `JOB_MISMATCH` until the layer read
+   `feed: 5`, then the reattach was taken. No change needed.
+3. **A session doesn't end its job.** After the last record the job waits
+   in `BUFFERING` until someone sends `cancel`; by design, taken over or
+   not. **To consider:** the session sends `cancel` itself once every
+   record is sent and the queue has run dry. Seen alongside, twice: the
+   manual Cancel's summary read one ACK short (`sent 5 acked 4`,
+   `sent 8 acked 7`), so the last record's ACK seems never to reach the
+   session; an automatic `cancel` waiting on it would never fire.
+4. **A taken-over tool hold loses its reason.** The session that was refused
+   showed `head 0 z not zeroed, wzero z`; the reloaded one that took over
+   showed the generic `mount and zero, then Resume`: `holdText` comes from
+   the refused `TOOL_HDR`'s NACK, which the new session never saw.
+5. **The bridge can fail on a quick reopen.** Restarted 2 s after it was
+   stopped, `com_bridge.py` printed `bridge up`, then its reader thread died
+   on `ReadFile failed (PermissionError 22)`, and the page got no
+   `CFG_DATA`. A second restart worked. Bench tooling only.
