@@ -415,19 +415,39 @@ Issues 1, 4 and 5, and the ACK count of issue 3.
   adds the `JOB_HDR` to `_sent` but not its ACK to `_acked`, so a taken-over
   or reattached session reads one short (`sent 5 acked 4`). The firmware
   ACKs every accepted record; none is lost. Count it, with a test.
-* **Hold reason on takeover (issue 4):** on attaching into `TOOL_CHANGE` or
-  `TOOL_WAIT` (`_attach()`, `session.ts:577`), the session resends the held
-  layer's `LAYER_HDR`. In `TOOL_WAIT` the controller refuses it with
-  `TOOL_CHANGE` and `notReady()`'s text (`data_plane.cpp:527`), which becomes
-  the hold's text. No firmware change. To check in Read: a refused header
-  changes nothing (`toolChangeLeave()` with the tool not ready); what to do
-  in `TOOL_CHANGE`, where the header is refused without text
-  (`data_plane.cpp:193`); the z-range hold's text (`layerZFits`), which a
-  resent header recomputes only with the layer's box.
+* **Hold reason on takeover (issue 4):** a session that takes over a tool
+  hold resends the held layer's `LAYER_HDR` and shows the refusal's text.
+  Found in Read: a resent header is safe only while the tool isn't ready.
+  A Z-range hold lands in `PAUSED` (`start()` finds the tool ready,
+  `toolchange.cpp:83`), where the host can't tell it from a pause, and a
+  header there resumes the job; so does one in `TOOL_WAIT` once the tool is
+  mounted and zeroed. **Decided:**
+  * A Z-range failure (`layerZFits`) clears the head's work Z, then holds:
+    the change parks Z and waits in `TOOL_WAIT`, mounted and not zeroed. The
+    hold's NACK keeps the Z text; recovery is a jog and `wzero z`. `PAUSED`
+    is then only a pause; a zero cleared there (`wclear z`) is refused at
+    Resume and goes back to `TOOL_WAIT`, as a not-zeroed tool.
+  * `TOOL_WAIT` is unchanged: it holds a ready tool too, and leaves only on
+    a layer header.
+  * The first layer header in `TOOL_WAIT` after a reattach never leaves the
+    hold: it is refused `TOOL_CHANGE` with `notReady()`'s text, or
+    `ready, Resume` when the tool is mounted and zeroed. A flag, set by
+    `reattach()` when the job is in `TOOL_CHANGE` or `TOOL_WAIT`, cleared
+    by that header or when the job leaves the tool hold any other way. A
+    reattach into `PAUSED` doesn't set it, so the operator's first Resume
+    there is taken.
+  * The host, attaching into `TOOL_WAIT` (`_attach()`, `session.ts:577`),
+    resends the layer header and takes the NACK's text as the hold's; in
+    `TOOL_CHANGE` it waits for `TOOL_WAIT` first. In `PAUSED` it sends
+    nothing. A `wzero z` landing before the resend only turns its answer
+    into `ready, Resume`.
 * **Bridge reopen (issue 5):** `web/demo/bridge/com_bridge.py` retries the
   open and the first read for a short while, the error printed.
 * **Docs:** [reference/commands.md](../reference/commands.md) (where `jog`
-  runs), [system/jobs.md](../system/jobs.md) §3,
+  runs), [system/jobs.md](../system/jobs.md) §3 and its transition table
+  (the Z-range hold; the first header after a reattach),
+  [reference/packets.md](../reference/packets.md) (the `TOOL_CHANGE`
+  NACK's `ready, Resume`),
   [reference/host-api/session.md](../reference/host-api/session.md) if
   `holdText`'s description changes.
 * **Bench:** the re-zero in `PAUSED`; a takeover in `TOOL_WAIT` shows the
