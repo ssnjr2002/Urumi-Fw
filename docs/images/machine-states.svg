@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <title>The controller's states and what moves it between them</title>
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#495057"/></marker></defs>
+  <rect width="960" height="460" fill="#ffffff"/>
+  <circle cx="200" cy="210" r="42" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2.5"/><text x="200" y="215" text-anchor="middle" font-weight="700">IDLE</text>
+  <rect x="500.0" y="42" width="120" height="36" rx="6" fill="#e7f5ff" stroke="#1971c2" stroke-width="2"/><text x="560" y="65" text-anchor="middle" font-weight="600" fill="#212529">HOMING</text>
+  <line x1="240" y1="166.5" x2="498" y2="52" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="420" y="46" text-anchor="middle" font-size="12" fill="#495057">home</text>
+  <line x1="498" y1="68" x2="240" y2="178.5" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="420" y="84" text-anchor="middle" font-size="12" fill="#495057">homed</text>
+  <rect x="500.0" y="142" width="120" height="36" rx="6" fill="#e7f5ff" stroke="#1971c2" stroke-width="2"/><text x="560" y="165" text-anchor="middle" font-weight="600" fill="#212529">JOGGING</text>
+  <line x1="240" y1="191.5" x2="498" y2="152" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="420" y="146" text-anchor="middle" font-size="12" fill="#495057">jog, goto</text>
+  <line x1="498" y1="168" x2="240" y2="203.5" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="420" y="184" text-anchor="middle" font-size="12" fill="#495057">the move ends</text>
+  <rect x="500.0" y="242" width="120" height="36" rx="6" fill="#e7f5ff" stroke="#1971c2" stroke-width="2"/><text x="560" y="265" text-anchor="middle" font-weight="600" fill="#212529">PROBING</text>
+  <line x1="240" y1="216.5" x2="498" y2="252" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="420" y="246" text-anchor="middle" font-size="12" fill="#495057">probe_map</text>
+  <line x1="498" y1="268" x2="240" y2="228.5" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="420" y="284" text-anchor="middle" font-size="12" fill="#495057">probe_end</text>
+  <rect x="500.0" y="342" width="120" height="36" rx="6" fill="#e7f5ff" stroke="#1971c2" stroke-width="2"/><text x="560" y="365" text-anchor="middle" font-weight="600" fill="#212529">JOB</text>
+  <line x1="240" y1="241.5" x2="498" y2="352" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="420" y="346" text-anchor="middle" font-size="12" fill="#495057">a job's header</text>
+  <line x1="498" y1="368" x2="240" y2="253.5" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="420" y="384" text-anchor="middle" font-size="12" fill="#495057">cancel, abort</text>
+  <rect x="790.0" y="242" width="120" height="36" rx="6" fill="#ffe3e3" stroke="#c92a2a" stroke-width="2"/><text x="850" y="265" text-anchor="middle" font-weight="600" fill="#212529">ALARM</text>
+  <line x1="620" y1="360" x2="790" y2="272" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="720" y="336" text-anchor="middle" font-size="12" fill="#495057">a fault</text>
+  <line x1="620" y1="60" x2="790" y2="248" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="720" y="130" text-anchor="middle" font-size="12" fill="#495057">a fault</text>
+  <rect x="780.0" y="32" width="140" height="36" rx="6" fill="#f1f3f5" stroke="#868e96" stroke-width="2"/><text x="850" y="55" text-anchor="middle" font-weight="600" fill="#212529">stop, any state</text>
+  <rect x="790.0" y="132" width="120" height="36" rx="6" fill="#ffe3e3" stroke="#c92a2a" stroke-width="2"/><text x="850" y="155" text-anchor="middle" font-weight="600" fill="#212529">ESTOP</text>
+  <line x1="850" y1="68" x2="850" y2="130" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <line x1="850" y1="168" x2="850" y2="240" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+  <text x="860" y="208" text-anchor="start" font-size="12" fill="#495057">the bus is parked</text>
+  <path d="M850 278 V440 H200 V254" fill="none" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/><text x="525" y="434" text-anchor="middle" font-size="12" fill="#495057">unalarm, unstop</text>
+</svg>

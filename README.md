@@ -81,12 +81,17 @@ Each board's pins: [docs/system/nodes.md](docs/system/nodes.md).
 
 ### Get the code
 
-Clone this repository with the URL from its page: the **Code** button on
-GitHub, or **Clone** on GitLab.
+The repository lives in two places with the same history. Clone either:
 
 ```sh
-git clone <the repository's URL>
+git clone https://github.com/ssnjr2002/Urumi-Fw.git
 ```
+
+```sh
+git clone git@gitssh.fablabkerala.in:pub/mtm-projects/zundlet/firmware-v2.git
+```
+
+The first is GitHub; the second is the Fab Lab Kerala GitLab, over SSH.
 
 You need [VS Code](https://code.visualstudio.com/) with the
 [PlatformIO IDE](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide)
@@ -198,57 +203,18 @@ acts; the rest end the job.
 
 ### A job from start to finish
 
-```mermaid
-sequenceDiagram
-    participant Op as Operator
-    participant Host as Host (Session)
-    participant Ctl as Controller
-    Host->>Ctl: JOB_HDR, TOOL_HDR (preflight)
-    Ctl-->>Host: ACK
-    Note over Ctl: PLACE
-    Op->>Ctl: jog the laser dot to the corner, place set, place ok
-    Host->>Ctl: LAYER_HDR, TOOL_HDR
-    Ctl-->>Host: NACK TOOL_CHANGE
-    Note over Ctl: tool change, then TOOL_WAIT
-    Op->>Ctl: mount the tool, wzero z
-    Op->>Host: Resume
-    Host->>Ctl: the layer again
-    loop until the drawing is sent
-        Host->>Ctl: BEZIER
-        Ctl-->>Host: ACK
-    end
-    Note over Ctl: cut, at rest: the session is done
-    Host->>Ctl: cancel
-    Note over Ctl: IDLE
-```
+![A job from start to finish: preflight, placement, a tool change, the curves streamed, then cancel](docs/images/job-sequence.svg)
 
 ### What the machine is doing
 
 The controller publishes one state, and a reason that refines it. The host
 reads both in every status.
 
-```mermaid
-flowchart LR
-    IDLE((IDLE))
-    IDLE -- home --> HOMING -- homed --> IDLE
-    IDLE -- "jog, goto" --> JOGGING -- the move ends --> IDLE
-    IDLE -- probe_map --> PROBING -- probe_end --> IDLE
-    IDLE -- "a job's header" --> JOB -- "cancel, abort" --> IDLE
-    JOB -- a fault --> ALARM
-    HOMING -- a fault --> ALARM
-    ALARM -- "unalarm, unstop" --> IDLE
-    STOP["stop, from any state"] --> ESTOP -- the bus is parked --> ALARM
-```
+![The controller's states: IDLE, HOMING, JOGGING, PROBING, JOB, ALARM and ESTOP, and what moves it between them](docs/images/machine-states.svg)
 
 Inside a job, the reason says what the job is doing:
 
-```mermaid
-flowchart LR
-    PREFLIGHT -- tools checked --> PLACE -- place ok --> BUFFERING
-    BUFFERING -- enough queued --> RUNNING -- queue dry --> BUFFERING
-    RUNNING -- another tool --> TOOL_CHANGE --> TOOL_WAIT -- resume --> BUFFERING
-    RUNNING -- pause --> HOLDING --> PAUSED -- resume --> BUFFERING
-```
+![Inside a job: PREFLIGHT, PLACE, BUFFERING, RUNNING, the tool change and the pause](docs/images/job-reasons.svg)
 
 Every state and reason: [docs/system/controller.md](docs/system/controller.md).
 
