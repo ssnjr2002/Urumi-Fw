@@ -516,6 +516,11 @@ The close of issue 3.
 * A `Session` option: once `done` (all records ACKed, the controller at
   rest in the job with an empty buffer, `session.ts:342`), the session calls
   `close()`. Its name and default settled in Read.
+* **Vocabulary:** `closeWhenDone`, an option of `link.session(job,
+  { closeWhenDone })`, off by default; the demo turns it on.
+* **Decided in Read:** `done` needs a status sample newer than the last
+  ACK. An older one can read at rest with an empty buffer before the last
+  record has started, and a `cancel` then would close the job without it.
 * **Files:** `web/src/link/session.ts`, its options type, the demo's session
   setup, tests.
 * **Docs:** [reference/host-api/session.md](../reference/host-api/session.md),
