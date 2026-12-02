@@ -553,6 +553,25 @@ describe("wire/link/session: manual layers", () => {
         });
     });
 
+    it("is not done on a sample from before the last ACK", async () => {
+        await withLink(async (link) => {
+            const src = twoLayers();
+            const sess = link.session(src);
+            const done = sess.run();
+            await signOff(link, sess, done);
+            src.release();
+            await until(() => sess.hold === "release");
+            expect((await link.freshStatus()).bufCount).toBe(0); // at rest, before the last layer
+            src.release();
+            await until(() => sess.drained);
+            expect(sess.done).toBe(false);
+            await until(() => atX(link, 4));
+            expect(sess.done).toBe(true);
+            expect(await sess.close()).toBe("ok");
+            await done;
+        });
+    });
+
     it("clearing manual lets the remaining layers run", async () => {
         await withLink(async (link) => {
             const src = twoLayers();

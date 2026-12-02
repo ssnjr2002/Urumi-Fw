@@ -338,9 +338,12 @@ export class Session {
         return this._done && this._base >= this._emitted;
     }
 
-    /** The job is cut: drained, and the controller at rest in it with an empty buffer. */
+    /**
+     * The job is cut: drained, and the controller at rest in it with an empty
+     * buffer, on a status newer than the last ACK.
+     */
     get done(): boolean {
-        return this.drained && atRest(this._status());
+        return this.drained && this._statusSink.sample[1] > this._staleStamp && atRest(this._status());
     }
 
     stats(): SessionStats {
