@@ -189,3 +189,4 @@ node 3: timeout
 * [Toolpath](../docs/system/toolpath.md): how an SVG becomes a job, and which SVG elements are read.
 * [Wire](../docs/system/wire.md) and [jobs](../docs/system/jobs.md): what goes over USB and how a job runs.
 * [Packets](../docs/reference/packets.md) and [commands](../docs/reference/commands.md): the byte layouts and the text commands.
+* [Changelog](CHANGELOG.md): what changed in each release.

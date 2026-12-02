@@ -1,7 +1,16 @@
 {
   "name": "urumi-host",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Host control backend for urumi.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ssnjr2002/Urumi-Fw.git",
+    "directory": "web"
+  },
+  "homepage": "https://github.com/ssnjr2002/Urumi-Fw/tree/main/web#readme",
+  "bugs": {
+    "url": "https://github.com/ssnjr2002/Urumi-Fw/issues"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -43,6 +52,7 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
@@ -57,7 +67,9 @@
     "gen:runtime": "vite-node scripts/runtime-fields.ts",
     "demo": "vite demo --open",
     "demo:dist": "vite demo --mode dist --open",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "prepack": "node scripts/npm-readme.mjs swap",
+    "postpack": "node scripts/npm-readme.mjs restore"
   },
   "devDependencies": {
     "@eslint/js": "^9.12.0",

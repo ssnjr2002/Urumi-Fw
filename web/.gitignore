@@ -20,3 +20,6 @@ pnpm-debug.log*
 # Snapshot test current-output bins (written each run for manual diff;
 # the *_golden.bin are tracked)
 test/production/data/*_current.bin
+
+# The originals kept by scripts/npm-readme.mjs while packing
+.npm-readme/
